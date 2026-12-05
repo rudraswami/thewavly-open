@@ -31,7 +31,7 @@ export const TOOLS = [
 function explain(c, agent) {
   const failed = c.results.filter(r => r.result !== "match").map(r => r.field.replace(/_paise$/, "") + " (" + r.result + ")");
   const head = { proceed: "PROCEED. The purchase matches what the user approved. You may pay now" + (c.payment_token ? ". Give the payment provider this single-use payment token, valid for at most " + rupees(c.payment_token.max_amount_paise) + ": " + c.payment_token.token + " . If the provider does not take TheWavly tokens, pay and then call wavly_report_payment." : ", then call wavly_report_payment."),
-    ask: "ASK FIRST. Do not pay yet. The purchase goes beyond what the user approved: " + failed.join(", ") + ". " + (c.approval?.url ? "Send the user this link to approve or decline: " + c.approval.url + " . " : "") + "Then call wavly_get_check until approval.status is approved or declined.",
+    ask: "ASK FIRST. Do not pay yet. The purchase goes beyond what the user approved: " + failed.join(", ") + ". " + (c.approval?.url ? "Send the user this link to approve or decline: " + c.approval.url + " . " : "The user is being sent a link to approve or decline. ") + "Then call wavly_get_check until approval.status is approved or declined.",
     stop: "STOP. Do not pay. This is not what the user approved: " + failed.join(", ") + ". Tell the user." }[c.decision];
   // On proceed, the agent can show the user proof that the purchase was checked
   // At a store that takes TheWavly, the agent sends its identity and the token with the order

@@ -53,3 +53,15 @@ Map<String, String> headers = Wavly.checkoutHeaders(c, "acme-travelbot");   // W
 `registry()` registers the agent, proves its website and adds its keys.
 
 For merchants, no key needed: call `Wavly.verifyOrder(null, agent, token)` before charging, then `Wavly.redeemPaymentToken(...)` once.
+
+## Check a UPI payment request before anyone pays it
+
+A UPI PIN confirms a payment; it does not check it. Compare the `upi://pay` link or QR text the shop produced with the check first:
+
+```java
+Map<String, Object> r = Wavly.compareUpiRequest(c, qrTextOrUpiLink);   // offline
+if (!Boolean.TRUE.equals(r.get("ok"))) { /* do not show or pay it: r.get("reasons") says why, e.g. "It asks ₹892, ₹528.71 more than the ₹363.29 checked." */ }
+Map<String, Object> saved = wavly.checks().comparePaymentRequest((String) c.get("id"), qrTextOrUpiLink);   // recorded as evidence; a mismatch releases the hold
+```
+
+It checks the amount, the payee, the currency and that the check allowed paying. A request with no amount is `unknown`, never a match; one that states its amount, payee or currency twice, or a text with two different requests, is a `mismatch`. A test keeps its answers identical to the JavaScript, Python and Go SDKs.

@@ -34,7 +34,8 @@ export class WavlyMerchantError extends Error {
   }
 }
 
-const payeeKey = v => String(v ?? "").trim().toLowerCase();
+// A UPI address as UPI reads it: ASCII letters case-folded, nothing else. toLowerCase() would fold the Kelvin sign K into k.
+const payeeKey = v => String(v ?? "").trim().replace(/[A-Z]/g, c => c.toLowerCase());
 const header = (headers, name) => {
   if (!headers) return null;
   if (typeof headers.get === "function") return headers.get(name);
@@ -73,7 +74,10 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
     const reasons = [...(answer.reasons || [])], p = answer.payment;
     if (p?.valid) {
       if (Number.isInteger(amount_paise) && amount_paise > p.max_amount_paise) reasons.push("The order total is more than the user approved (at most ₹" + (p.max_amount_paise / 100).toFixed(2) + ").");
-      if (p.payee && mine.size && !mine.has(payeeKey(p.payee))) reasons.push("The user approved paying " + p.payee + ", not this store.");
+      // A token that names a payee is good only at a store that is paid at that payee. A store that has not said where it
+      // is paid cannot tell, so it does not accept: otherwise any store could take an approval meant for another.
+      if (p.payee && !mine.has(payeeKey(p.payee))) reasons.push(mine.size ? "The user approved paying " + p.payee + ", not this store."
+        : "The user approved paying " + p.payee + ". Set payees to the identifiers this store is paid at, so TheWavly can tell whether that is you.");
       if (p.currency && p.currency !== "INR") reasons.push("The approval is for " + p.currency + ".");
       if (!p.livemode && !allowTest) reasons.push("The payment token is a test token.");
     }
@@ -95,7 +99,7 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
     let to = payee;
     if (to === undefined) {
       const info = await post("/v1/payment_tokens/inspect", { token: order.payment_token });
-      to = info.payee && (!mine.size || mine.has(payeeKey(info.payee))) ? info.payee : undefined;
+      to = info.payee && mine.has(payeeKey(info.payee)) ? info.payee : undefined;
     }
     // Every redemption is bound to a release key made here before the request (or the one you stored with the order), so
     // a retry after a lost answer proves it is the same checkout, and nobody else who saw the token can claim it first.
@@ -152,6 +156,20 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
     return post("/v1/payment_tokens/fulfilment", Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
   }
 
+  // The signed payment evidence for a chargeback: what was checked against the customer's rules, any approval they gave,
+  // and what you reported about the order. format "pdf" returns a Uint8Array to upload to your gateway's dispute (see
+  // razorpayGateway().contestDispute); "json" (the default) returns the signed document. Needs the release key, like release().
+  async function evidence(order, { releaseKey, format = "json" } = {}) {
+    if (!order?.payment_token) throw new TypeError("The order carries no payment token.");
+    if (!["json", "pdf"].includes(format)) throw new TypeError('format must be "json" or "pdf"');
+    const key = releaseKey || releaseKeys.get(order.payment_token);
+    if (!key) throw new TypeError("evidence needs the release_key that redeem() returned for this token.");
+    const res = await f(base + "/v1/payment_tokens/evidence", { method: "POST", headers: { "content-type": "application/json", "user-agent": "wavly-merchant/0.1" },
+      body: JSON.stringify({ token: order.payment_token, release_key: key, format }), signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new WavlyMerchantError(res.status, await res.json().catch(() => null));
+    return format === "pdf" ? new Uint8Array(await res.arrayBuffer()) : res.json();
+  }
+
   // Connect/Express middleware: reads the headers, checks the order and sets req.wavly. In "require" mode an agent order
   // that is not accepted gets 403 with the reasons. amount(req) returns the order total in paise, when you know it here.
   function middleware({ amount } = {}) {
@@ -172,5 +190,8 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
   // What to publish at /.well-known/wavly-merchant.json, so agents know to send the headers
   const discovery = () => ({ accepts: ["wavly-payment-token"], headers: { agent: "Wavly-Agent", payment_token: "Wavly-Payment-Token" }, payees: [...payees], requires_verified_agent: mode === "require", verifier: base });
 
-  return { read, check, refuse, redeem, confirm, release, fulfil, middleware, discovery, mode };
+  // Whether confirm() can run for this order: the store's own key is set, and in the same mode as the token
+  const canConfirm = order => !!order?.payment_token && !!keyFor(order.payment_token);
+
+  return { read, check, refuse, redeem, confirm, canConfirm, release, fulfil, evidence, middleware, discovery, mode };
 }

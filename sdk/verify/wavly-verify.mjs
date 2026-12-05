@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Verifies a TheWavly evidence pack completely offline, with no dependencies and no call to TheWavly.
 //
-//   node wavly-verify.mjs wavly-evidence-chk_….json            (exit code 0 when everything verifies)
-//   node wavly-verify.mjs pack.json --jwks jwks.json            (use keys you fetched yourself instead of the pack's)
+//   node wavly-verify.mjs pack.json --jwks https://thewavly.com/v1/orgs/org_…/jwks   (exit 0: verifies against those keys)
+//   node wavly-verify.mjs pack.json --jwks jwks.json            (the same, with keys you saved yourself)
+//   node wavly-verify.mjs pack.json                             (exit 3: intact, but checked only against the keys the
+//                                                                pack carries, which proves nothing about who signed it)
 //
 // It checks every mandate version's signature and hash chain, the receipt's signature and the purchase it commits to,
 // each dispute finding (signature, evidence digests, appeal chain), each fulfilment report (signature, content, chain),
@@ -21,6 +23,7 @@ export function verifyToken(token, keys) {
   if (!body || !sig || extra !== undefined) throw new Error("not a TheWavly token");
   const payload = part(body), jwk = keys.find(k => k.kid === payload.kid);
   if (!jwk) throw new Error("signed by an unknown key " + payload.kid);
+  if (jwk.status === "revoked") throw new Error("signed with key " + payload.kid + ", which the organisation revoked: it may have been forged");
   const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: jwk.x }, format: "jwk" });
   if (!verify(null, Buffer.from(body), key, Buffer.from(sig, "base64url"))) throw new Error("signature does not match");
   return payload;
@@ -91,13 +94,21 @@ export function verifyPack(pack, keys = pack.keys) {
   return { ok: results.every(r => r.ok), results };
 }
 
+// Exit codes: 0 verifies against keys you supplied; 1 does not verify; 2 usage; 3 intact, but the keys came from the pack
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
-  const [file, flag, jwksFile] = process.argv.slice(2);
-  if (!file) { console.error("Usage: node wavly-verify.mjs <evidence-pack.json> [--jwks <jwks.json>]"); process.exit(2); }
+  const [file, flag, jwksFrom] = process.argv.slice(2);
+  if (!file || (flag !== undefined && (flag !== "--jwks" || !jwksFrom))) { console.error("Usage: node wavly-verify.mjs <evidence-pack.json> [--jwks <jwks.json or https URL>]"); process.exit(2); }
   const pack = JSON.parse(readFileSync(file, "utf8"));
-  const keys = flag === "--jwks" ? (j => j.keys || j)(JSON.parse(readFileSync(jwksFile, "utf8"))) : pack.keys;
+  // Keys inside the pack prove only that the pack was not changed after someone signed it. Anyone can make a pack with
+  // their own keys and any organisation's name, so who signed it needs keys from the organisation itself.
+  const pinned = flag === "--jwks";
+  const jwks = !pinned ? null : /^https:\/\//.test(jwksFrom) ? await (await fetch(jwksFrom)).json() : JSON.parse(readFileSync(jwksFrom, "utf8"));
+  const keys = pinned ? (jwks.keys || jwks) : pack.keys;
   const out = verifyPack(pack, keys);
   for (const r of out.results) console.log((r.ok ? "✓ " : "✗ ") + r.name + (r.note ? "  " + r.note : ""));
-  console.log(out.ok ? "\nEverything verifies." : "\nSomething does not verify.");
-  process.exit(out.ok ? 0 : 1);
+  if (!out.ok) { console.log("\nSomething does not verify."); process.exit(1); }
+  if (pinned) { console.log("\nEverything verifies against the keys you supplied."); process.exit(0); }
+  console.log("\nThe pack is intact: every signature matches the keys inside it. That does not show who signed it." +
+    "\nTo confirm it comes from " + (pack.organisation?.name || "the organisation") + ", run again with --jwks " + (pack.organisation?.jwks_url || "<the organisation's published keys>") + ".");
+  process.exit(3);
 }

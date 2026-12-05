@@ -274,6 +274,12 @@ func (s *ChecksService) ReportOutcome(ctx context.Context, id string, params Obj
 	return s.c.Do(ctx, http.MethodPost, "/v1/checks/"+url.PathEscape(id)+"/outcome", params, "")
 }
 
+// ComparePaymentRequest sends the UPI payment request the shop produced (a upi://pay link or its QR text) to be compared
+// with the check and recorded as evidence. A mismatch releases the check's hold. Offline, use CompareUpiRequest.
+func (s *ChecksService) ComparePaymentRequest(ctx context.Context, id string, request string) (Object, error) {
+	return s.c.Do(ctx, http.MethodPost, "/v1/checks/"+url.PathEscape(id)+"/payment_request", Object{"request": request}, "")
+}
+
 // Evidence returns the signed evidence pack for a check.
 func (s *ChecksService) Evidence(ctx context.Context, id string) (Object, error) {
 	return s.c.Do(ctx, http.MethodGet, "/v1/checks/"+url.PathEscape(id)+"/evidence", nil, "")

@@ -40,7 +40,8 @@ if (check.decision === "proceed") {
   // pay, then
   await wavly.checks.reportOutcome(check.id, { status: "paid", payment_reference: "4416 2209" });
 } else if (check.decision === "ask") {
-  // send check.approval.url to the user, then wait for the webhook or:
+  // your backend sends the user the link (check.approval.url with a full-access key, or the approval.requested
+  // webhook when the agent uses a restricted key), then wait for the webhook or:
   const answered = await wavly.checks.waitForApproval(check.id);
 } // on "stop", do not pay
 ```

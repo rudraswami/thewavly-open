@@ -6,7 +6,8 @@
         "item": { "const": "Food order" },
         "amount_rupees": "resolved.total_rupees",
         "merchant": "resolved.store",
-        "payee": "resolved.upi_id"
+        "payee": "resolved.upi_id",
+        "reference": "args.cart_id"
       },
       "reference": "result.order_id"
     }

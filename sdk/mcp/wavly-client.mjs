@@ -28,6 +28,51 @@ export const canonical = v => Array.isArray(v) ? "[" + v.map(canonical).join(","
   : v && typeof v === "object" ? "{" + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v);
 const newKey = () => (globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36));
 
+// A UPI payment request (a upi://pay link, or the text of its QR code) compared with the purchase a check allowed,
+// before anyone pays it. The person approving a UPI payment sees an amount and taps their PIN; this catches the request
+// that asks for more than was checked, or pays someone else, which a PIN does not (Swiggy MCP issue #121: a ₹363 cart,
+// a ₹892 QR, paid). Works offline. Returns { ok, decision: "match" | "mismatch" | "unknown", amount_paise, payee, reasons }.
+export function compareUpiRequest(check, request) {
+  // One exact rule, the same in every SDK (a differential test holds them to it): ASCII case only, nothing trimmed, and
+  // an input of the wrong type counts as absent. Every choice below can only make a match harder, never easier.
+  const plain = v => v !== null && typeof v === "object" && !Array.isArray(v);
+  const lower = v => v.replace(/[A-Z]/g, c => c.toLowerCase());
+  const wf = v => v.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");   // a lone surrogate is "\ufffd"
+  const str = v => typeof v === "string" ? wf(v) : null;
+  const num = v => typeof v === "number" ? v : typeof v === "string" && /^-?[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : NaN;
+  const rs = p => { const n = Math.abs(p), d = String(Math.floor(n / 100)).replace(/\B(?=(\d{2})*\d{3}$)/g, ","); return "₹" + (p < 0 ? "-" : "") + d + (n % 100 ? "." + String(n % 100).padStart(2, "0") : ""); };
+  // A value is read as UTF-8 after its %-escapes are decoded, and a value that is not valid UTF-8 is one "\ufffd" (no
+  // runtime's own lenient decoding decides it).
+  const decode = s => { const u = new TextEncoder().encode(s.replace(/\+/g, " ")), b = [], hex = c => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+    for (let i = 0; i < u.length; i++) if (u[i] === 37 && i + 2 < u.length && hex(u[i + 1]) && hex(u[i + 2])) { b.push(parseInt(String.fromCharCode(u[i + 1], u[i + 2]), 16)); i += 2; } else b.push(u[i]);
+    try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(b)); } catch { return "\ufffd"; } };
+  const text = wf(typeof request === "string" ? request : plain(request) && typeof request.link === "string" ? request.link : "");
+  const links = [...new Set((text.match(/upi:\/\/pay\?[^\s"'<>\\]+/gi) || []).map(l => l.replace(/&amp;/g, "&")))], found = links[0];
+  const q = found ? found.slice(found.indexOf("?") + 1).split("&").filter(Boolean).map(p => { const i = p.indexOf("="); return i < 0 ? [decode(p), ""] : [decode(p.slice(0, i)), decode(p.slice(i + 1))]; }) : null;
+  const obj = !q && plain(request) ? request : null;
+  // Names are read in any case, and every value is kept: a request that states its amount twice is not trusted with either
+  const all = k => q ? q.filter(([n]) => lower(n) === k).map(([, v]) => v) : [], one = k => all(k)[0] ?? null;
+  if (!q && !obj) return { ok: false, decision: "unknown", amount_paise: null, payee: null, reasons: ["No UPI payment request was found to compare."] };
+  const payee = q ? one("pa") : str(obj.payee);
+  const currency = (q ? one("cu") : str(obj.currency)) || "INR";
+  const am = q ? one("am") : null, op = q ? NaN : num(obj.amount_paise);
+  const amount = q ? (am !== null && /^[0-9]{1,9}(\.[0-9]{1,2})?$/.test(am) ? Math.round(Number(am) * 100) : null) : Number.isInteger(op) && op >= 0 && op < 1e11 ? op : null;
+  const allowed = plain(check?.purchase) ? check.purchase : {}, want = str(allowed.payee) || "";
+  const max = Math.max(0, Math.floor(num(allowed.amount_paise ?? check?.amount_paise)));   // below zero means nothing: zero
+  const reasons = [];
+  if (!(check?.decision === "proceed" || check?.status === "held" || check?.status === "paid")) reasons.push("The check did not allow this payment.");
+  if (amount === null) reasons.push("The request states no amount, so nothing limits what it takes.");
+  else if (!Number.isFinite(max)) reasons.push("The check states no amount to compare it with.");   // fail closed
+  else if (amount > max) reasons.push("It asks " + rs(amount) + ", " + rs(amount - max) + " more than the " + rs(max) + " checked.");
+  if (want && !payee) reasons.push("It names no payee.");
+  else if (want && lower(payee) !== lower(want)) reasons.push("It pays " + payee + ", not " + want + ".");
+  if (lower(currency) !== "inr") reasons.push("It is in " + currency + ", not INR.");
+  for (const [k, what] of [["pa", "payee"], ["am", "amount"], ["cu", "currency"]]) if (new Set(all(k)).size > 1) reasons.push("It states more than one " + what + ", so what it would pay is unclear.");
+  if (links.length > 1) reasons.push("It holds " + links.length + " different payment requests, so which one is paid is unclear.");
+  const ok = !reasons.length;
+  return { ok, decision: ok ? "match" : amount === null && reasons.length === 1 ? "unknown" : "mismatch", amount_paise: amount, payee, reasons };
+}
+
 export class Wavly {
   constructor(apiKey, { baseUrl = DEFAULT_BASE_URL, fetch: fetchImpl = globalThis.fetch, maxRetries = 2, timeoutMs = 15000, agent = null } = {}) {
     if (!/^sk_(test|live)_/.test(apiKey || "")) throw new Error("TheWavly needs a secret key that starts with sk_test_ or sk_live_");
@@ -53,6 +98,9 @@ export class Wavly {
       retrieve: id => r("GET", "/v1/checks/" + encodeURIComponent(id)),
       list: params => r("GET", "/v1/checks" + q(params)),
       reportOutcome: (id, body, o) => r("POST", "/v1/checks/" + encodeURIComponent(id) + "/outcome", body, o),
+      // The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as evidence.
+      // A mismatch releases the check's hold. Offline, use compareUpiRequest(check, request) instead.
+      comparePaymentRequest: (id, request) => r("POST", "/v1/checks/" + encodeURIComponent(id) + "/payment_request", { request }),
       evidence: id => r("GET", "/v1/checks/" + encodeURIComponent(id) + "/evidence"),
       // A new single-use payment token for a check that may proceed (for example after the user approved an ask)
       paymentToken: id => r("POST", "/v1/checks/" + encodeURIComponent(id) + "/payment_token", {}),
@@ -139,6 +187,9 @@ export class Wavly {
   }
 
   // For agents at checkout: the headers a store that takes TheWavly reads (see /.well-known/wavly-merchant.json)
+  // Before anyone pays a UPI request (a upi://pay link or QR text): does it match what this check allowed? See compareUpiRequest
+  static compareUpiRequest(check, request) { return compareUpiRequest(check, request); }
+
   static checkoutHeaders(check, agent) {
     const token = check?.payment_token?.token;
     if (!token) throw new Error("This check has no payment token: it may only be paid once its decision is proceed, or after the user approves");
@@ -194,6 +245,19 @@ export class Wavly {
     return input + "." + b64u(new Uint8Array(await crypto.subtle.sign(algo[1], key, new TextEncoder().encode(input))));
   }
 
+  // Proof that you hold the key you register in the public registry: pass it as proof with registry.addKey. Required for
+  // live keys. agent is the registry agent's id or handle.
+  static async keyProof({ privateKey, agent, iat = Math.floor(Date.now() / 1000) }) {
+    const pub = privateKey.kty === "OKP" ? { crv: privateKey.crv, kty: "OKP", x: privateKey.x } : { crv: privateKey.crv, kty: "EC", x: privateKey.x, y: privateKey.y };
+    const sha = async text => b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+    const alg = privateKey.kty === "OKP" ? "EdDSA" : "ES256";
+    const header = { alg, typ: "wavly-key-proof+jws" }, payload = { agent, kid: await sha(JSON.stringify(pub)), iat };
+    const input = b64u(new TextEncoder().encode(JSON.stringify(header))) + "." + b64u(new TextEncoder().encode(JSON.stringify(payload)));
+    const algo = alg === "EdDSA" ? [{ name: "Ed25519" }, { name: "Ed25519" }] : [{ name: "ECDSA", namedCurve: "P-256" }, { name: "ECDSA", hash: "SHA-256" }];
+    const key = await crypto.subtle.importKey("jwk", privateKey, algo[0], false, ["sign"]);
+    return input + "." + b64u(new Uint8Array(await crypto.subtle.sign(algo[1], key, new TextEncoder().encode(input))));
+  }
+
   // Checks a webhook's Wavly-Signature header and returns the event. Throws if it does not match or is too old.
   static async verifyWebhook(rawBody, signatureHeader, secret, { toleranceSeconds = 300 } = {}) {
     const m = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(signatureHeader || "");
@@ -214,6 +278,7 @@ export class Wavly {
     const payload = JSON.parse(new TextDecoder().decode(unb64(body)));
     const jwk = (jwks?.keys || jwks || []).find(k => k.kid === payload.kid);
     if (!jwk) throw new Error("No published key matches this token");
+    if (jwk.status === "revoked") throw new Error("Signed with a key the organisation revoked, so it may have been forged");
     const key = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, { name: "Ed25519" }, false, ["verify"]);
     if (!(await crypto.subtle.verify({ name: "Ed25519" }, key, unb64(sig), new TextEncoder().encode(body)))) throw new Error("Signature does not match");
     return payload;

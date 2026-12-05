@@ -46,7 +46,7 @@ WAVLY_API_KEY=sk_test_… WAVLY_MANDATE=mdt_… \
 { "tools": { "place_order": {
     "resolve": { "tool": "view_cart", "arguments": { "cart_id": "args.cart_id" } },
     "purchase": { "item": { "const": "Food order" }, "amount_rupees": "resolved.total_rupees",
-                  "merchant": "resolved.store", "payee": "resolved.upi_id" },
+                  "merchant": "resolved.store", "payee": "resolved.upi_id", "reference": "args.cart_id" },
     "reference": "result.order_id" } } }
 ```
 
@@ -56,6 +56,12 @@ Paths start with:
 - `result`: the order tool's result, used for the payment reference.
 
 Give the amount as `amount_paise` or `amount_rupees`. Fixed values use `{ "const": … }`.
+
+Set `purchase.reference` to the order's own id, such as the cart id. Then an agent that retries the same order cannot pay for it twice: TheWavly asks the user while the first attempt may still be paid, and stops the retry once it has been. (The outer `reference` is different: it names the payment reference to report after the order is placed.)
+
+### UPI payment requests
+
+If the order tool returns a UPI payment request (a `upi://pay?…` link or QR text, anywhere in its result), the Guard compares it with the check before the agent or the user sees it. A request for more than was checked, to another payee, in another currency or with no amount is held back, and so is a result that holds two different requests (a ₹363 link in one field and a ₹892 QR in another) or states its amount or payee twice: the agent is told why ("It asks ₹892, ₹528.71 more than the ₹363.29 checked"), the check's hold is given back, and nobody is asked to pay it. To point at the request explicitly, set `payment_request` on the tool (for example `"result.qr_text"`); with `guardFunction`, pass `paymentRequest: result => …`.
 
 ## Inside your own server
 

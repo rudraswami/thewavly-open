@@ -30,7 +30,25 @@ public final class WavlyTest {
   static boolean throwsAny(Runnable r) { try { r.run(); return false; } catch (RuntimeException e) { return true; } }
 
   public static void main(String[] args) throws Exception {
+    // Run by the cross-SDK parity test: the shared cases in on stdin, the answers out, so Java answers as JavaScript does
+    if (args.length > 0 && args[0].equals("upi-cases")) {
+      List<Object> answers = new ArrayList<>();
+      for (Object c : (List<?>) Wavly.Json.read(new String(System.in.readAllBytes(), StandardCharsets.UTF_8))) {
+        @SuppressWarnings("unchecked") Map<String, Object> chk = (Map<String, Object>) ((List<?>) c).get(0);
+        answers.add(Wavly.compareUpiRequest(chk, ((List<?>) c).get(1)));
+      }
+      System.out.write(Wavly.Json.write(answers).getBytes(StandardCharsets.UTF_8));
+      System.out.flush();
+      return;
+    }
     check(throwsAny(() -> new Wavly("pk_nope")), "a non-secret key is refused");
+
+    // A UPI payment request is compared with the check before anyone pays it (Swiggy MCP issue #121)
+    Map<String, Object> held = Wavly.obj("decision", "proceed", "status", "held", "purchase", Wavly.obj("item", "Dinner", "amount_paise", 36329, "payee", "swiggy@icici"));
+    Map<String, Object> upi = Wavly.compareUpiRequest(held, "Scan to pay: upi://pay?pa=swiggy@icici&am=892.00&cu=INR");
+    check("mismatch".equals(upi.get("decision")) && upi.get("reasons").toString().contains("₹528.71 more than the ₹363.29 checked"), "the #121 request is held back");
+    check("match".equals(Wavly.compareUpiRequest(held, "upi://pay?pa=SWIGGY@icici&am=363.29").get("decision")), "the checked amount matches");
+    check("₹1,23,45,678.90".equals(Wavly.rupees(1234567890L)), "Indian digit grouping");
 
     // JSON round trip, including Indian text and escapes
     Map<String, Object> o = Wavly.obj("item", "साड़ी \"silk\"", "amount_paise", 249900, "ok", true, "list", List.of(1, 2));

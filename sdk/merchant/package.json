@@ -7,7 +7,8 @@
   "exports": {
     ".": "./merchant.mjs",
     "./gateways": "./gateways.mjs",
-    "./checkout-store": "./checkout-store.mjs"
+    "./checkout-store": "./checkout-store.mjs",
+    "./p3p": "./p3p.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -26,6 +27,7 @@
     "merchant.mjs",
     "gateways.mjs",
     "checkout-store.mjs",
+    "p3p.mjs",
     "README.md"
   ]
 }

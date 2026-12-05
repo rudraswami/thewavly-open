@@ -20,6 +20,8 @@ if (wavly.refuse(answer)) return refuse(answer.reasons);
 if (order && answer.accept) await wavly.redeem(order, { amount_paise: 54900, payment_reference: orderId }); // just before charging
 ```
 
+Set `payees` to the identifiers your store is paid at (UPI addresses, or the payee ids your provider uses). A token that names a payee is accepted only when that payee is one of yours; with no `payees` set, such tokens are refused.
+
 `check` makes one call to `POST /v1/registry/verify`. It asks whether the agent is registered and has verified its website, and whether the token is valid and unused. It then adds the store's own checks:
 
 - the order total is no more than the user approved;
@@ -88,6 +90,34 @@ For a Razorpay `payment.failed` or Cashfree `PAYMENT_FAILED_WEBHOOK` event, veri
 An explicit authentication refusal before creation releases the approval. A timeout, duplicate response, server error or malformed success leaves it held. An expired Cashfree order can still receive a late success. The SDK fetches its payment attempts. A pending attempt, missing evidence or a conflicting payment retains the hold. If all visible attempts have completed as failed, the SDK requests a final closure reference from the merchant’s provider reconciliation. An open or attempted Razorpay order remains held. If creation cannot be found, suspend further submission and obtain definitive provider confirmation that it was never accepted or can no longer be paid. The merchant back office can then call `confirmUnpaidCheckout({ ...options, order_id, evidence_reference })` with the provider's closure reference. A live payable or paid gateway result prevents this action. Keep this operation under an authorised merchant role. An earlier attempt failure or a single empty lookup is insufficient.
 
 Older integrations without a journal still receive `CheckoutPendingError` for an uncertain outcome. Their server can persist its private `error.recovery` record and pass that to `recoverCheckout` or replay `agentCheckout` with it. A journal is needed to survive a process loss before the response. Orders from people go directly to the gateway.
+
+## Pine Labs P3P
+
+`@thewavly/merchant/p3p` wraps your `decidePayment()` call from `p3p-server-sdk`: TheWavly checks and redeems the agent's token, bound to `chargeOptions.merchantOrderReference`, before Pine Labs debits. A refusal is a `403` Problem Details and nothing is debited.
+
+```js
+import { p3pCheckout, p3pReconcile } from "@thewavly/merchant/p3p";
+
+const decision = await p3pCheckout({ wavly, headers: req.headers, chargeOptions,
+  decide: () => decidePayment({ credentialHeader: req.headers["p3p-credential"], config, chargeOptions }),
+  onRedeemed: record => orders.saveWavly(orderId, record) });           // saved before the debit
+// decision.wavly.state: "paid", "released", or "reconcile" (pending or unclear: the approval stays held)
+const settled = await p3pReconcile({ wavly, record, debit: await p3p.getDebitStatus(record.idempotency_key) });
+```
+
+`mandateFromP3P()` turns a P3P pre-authorisation (and RAP intent constraints, and the Grantex per-transaction scope) into a TheWavly mandate for the agent company; `paymentFromP3PDebit()` reports a debit to `POST /v1/payments`. See [the guide](https://thewavly.com/docs/guides/pine-labs-p3p).
+
+## Chargebacks
+
+When a customer disputes an agent payment, fetch TheWavly's signed payment evidence with the release key: the check against the customer's rules, any approval they gave, your redemption and your fulfilment reports. It leaves out the customer's own words and budget.
+
+```js
+const doc = await wavly.evidence(order, { releaseKey });                    // signed JSON, with plain-language `statement`
+const pdf = await wavly.evidence(order, { releaseKey, format: "pdf" });     // Uint8Array, for the bank reviewer
+await gateway.contestDispute({ disputeId: "disp_…", evidencePdf: pdf });   // Razorpay: uploads it and saves a draft contest
+```
+
+`contestDispute` uploads the PDF with purpose `dispute_evidence`, adds any `documents` you pass (`{ kind: "shipping_proof", name, bytes, type }`), and calls `PATCH /v1/disputes/{id}/contest` with `action: "draft"`, so a person reviews it in the Razorpay Dashboard before it is submitted. Pass `action: "submit"` to send it straight away; a submitted contest cannot be changed. The evidence is a record of what was approved and checked, not a guarantee of the outcome.
 
 ## Tell agents you accept TheWavly
 

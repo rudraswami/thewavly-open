@@ -175,6 +175,9 @@ public final class Wavly {
     /** Records paid, failed or cancelled, so budgets stay right. */
     public Map<String, Object> reportOutcome(String id, Map<String, Object> params) { return request("POST", "/v1/checks/" + enc(id) + "/outcome", params, null); }
     /** The signed evidence pack for a check. */
+    /** The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as evidence. A mismatch releases the hold. Offline, use {@link Wavly#compareUpiRequest}. */
+    public Map<String, Object> comparePaymentRequest(String id, String request) { return request("POST", "/v1/checks/" + enc(id) + "/payment_request", obj("request", request), null); }
+
     public Map<String, Object> evidence(String id) { return request("GET", "/v1/checks/" + enc(id) + "/evidence", null, null); }
     /** Records what happened to the order: delivered, partially_delivered, not_delivered, returned, refunded or cancelled. */
     public Map<String, Object> reportFulfilment(String id, Map<String, Object> body, String idempotencyKey) { return request("POST", "/v1/checks/" + enc(id) + "/fulfilment", body, idempotencyKey); }
@@ -324,6 +327,154 @@ public final class Wavly {
   public Checks checks() { return new Checks(); }
   public Approvals approvals() { return new Approvals(); }
   public Disputes disputes() { return new Disputes(); }
+
+  // The same rules as compareUpiRequest in the JavaScript SDK, the Guard, the Python and Go SDKs and the server; a test keeps them equal.
+  // JavaScript's \s is wider than Java's, so the whitespace it stops at is spelled out.
+  private static final Pattern UPI_LINK = Pattern.compile("upi://pay\\?[^\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\"'<>\\\\]+", Pattern.CASE_INSENSITIVE);
+  private static final Pattern UPI_AMOUNT = Pattern.compile("^[0-9]{1,9}(\\.[0-9]{1,2})?$");
+
+  /**
+   * Compares a UPI payment request (a upi://pay link, the text of its QR code, or a map with "link", or with "payee",
+   * "amount_paise" and "currency") with the purchase a check allowed, before anyone pays it. A UPI PIN confirms a payment;
+   * it does not check it: in Swiggy MCP issue #121 a ₹363.29 cart produced a ₹892 QR that was approved and paid. Works
+   * offline. Returns {ok, decision: "match" | "mismatch" | "unknown", amount_paise, payee, reasons}. The same rule as every
+   * other SDK, held to it by a differential test: ASCII case only, nothing trimmed, an input of the wrong type is absent.
+   */
+  @SuppressWarnings("unchecked")
+  public static Map<String, Object> compareUpiRequest(Map<String, Object> check, Object request) {
+    if (check == null) check = obj();
+    String text = "";
+    Map<String, Object> o = null;
+    if (request instanceof String) text = (String) request;
+    else if (request instanceof Map) {
+      o = (Map<String, Object>) request;
+      if (o.get("link") instanceof String) text = (String) o.get("link");
+    }
+    text = wellFormed(text);
+    java.util.LinkedHashSet<String> links = new java.util.LinkedHashSet<>();
+    for (Matcher found = UPI_LINK.matcher(text); found.find();) links.add(found.group().replace("&amp;", "&"));
+    List<String[]> q = null;
+    if (!links.isEmpty()) {
+      String link = links.iterator().next();
+      q = upiQuery(link.substring(link.indexOf('?') + 1));
+      o = null;
+    }
+    if (q == null && o == null) return result(false, "unknown", null, null, List.of("No UPI payment request was found to compare."));
+    // Names are read in any case, and every value is kept: a request that states its amount twice is not trusted with either
+    final List<String[]> pairs = q;
+    java.util.function.Function<String, List<String>> every = k -> {
+      List<String> out = new ArrayList<>();
+      if (pairs != null) for (String[] kv : pairs) if (asciiLower(kv[0]).equals(k)) out.add(kv[1]);
+      return out;
+    };
+    java.util.function.Function<String, String> one = k -> { List<String> v = every.apply(k); return v.isEmpty() ? null : v.get(0); };
+    String payee, currency;
+    Long amount = null;
+    if (q != null) {
+      payee = one.apply("pa"); currency = one.apply("cu");
+      String am = one.apply("am");
+      if (am != null && UPI_AMOUNT.matcher(am).matches()) amount = Math.round(Double.parseDouble(am) * 100);
+    } else {
+      payee = o.get("payee") instanceof String ? wellFormed((String) o.get("payee")) : null;
+      currency = o.get("currency") instanceof String ? wellFormed((String) o.get("currency")) : null;
+      Double op = number(o.get("amount_paise"));
+      if (op != null && op == Math.floor(op) && op >= 0 && op < 1e11) amount = op.longValue();
+    }
+    if (currency == null || currency.isEmpty()) currency = "INR";
+    Map<String, Object> allowed = check.get("purchase") instanceof Map ? (Map<String, Object>) check.get("purchase") : obj();
+    Double lim = number(allowed.get("amount_paise") != null ? allowed.get("amount_paise") : check.get("amount_paise"));
+    List<String> reasons = new ArrayList<>();
+    Object status = check.get("status");
+    if (!("proceed".equals(check.get("decision")) || "held".equals(status) || "paid".equals(status))) reasons.add("The check did not allow this payment.");
+    if (amount == null) reasons.add("The request states no amount, so nothing limits what it takes.");
+    else if (lim == null) reasons.add("The check states no amount to compare it with.");   // fail closed
+    else if (amount > Math.max(0, Math.floor(lim))) {   // below zero means nothing: zero
+      long max = (long) Math.max(0, Math.floor(lim));   // in range: at least zero, and below an amount under 10^11
+      reasons.add("It asks " + rupees(amount) + ", " + rupees(amount - max) + " more than the " + rupees(max) + " checked.");
+    }
+    String want = allowed.get("payee") instanceof String ? wellFormed((String) allowed.get("payee")) : "";
+    if (!want.isEmpty() && (payee == null || payee.isEmpty())) reasons.add("It names no payee.");
+    else if (!want.isEmpty() && !asciiLower(payee).equals(asciiLower(want))) reasons.add("It pays " + payee + ", not " + want + ".");
+    if (!asciiLower(currency).equals("inr")) reasons.add("It is in " + currency + ", not INR.");
+    for (String[] kw : new String[][] { { "pa", "payee" }, { "am", "amount" }, { "cu", "currency" } })
+      if (new java.util.HashSet<>(every.apply(kw[0])).size() > 1) reasons.add("It states more than one " + kw[1] + ", so what it would pay is unclear.");
+    if (links.size() > 1) reasons.add("It holds " + links.size() + " different payment requests, so which one is paid is unclear.");
+    boolean ok = reasons.isEmpty();
+    return result(ok, ok ? "match" : amount == null && reasons.size() == 1 ? "unknown" : "mismatch", amount, payee, reasons);
+  }
+
+  /** A lone surrogate counts as U+FFFD, as in every other SDK. */
+  private static String wellFormed(String s) {
+    StringBuilder b = new StringBuilder(s.length());
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) b.append(c).append(s.charAt(++i));
+      else b.append(Character.isSurrogate(c) ? '\ufffd' : c);
+    }
+    return b.toString();
+  }
+
+  /** Lowercases A-Z only: UPI addresses are ASCII, and a wider rule could let a look-alike letter pass. */
+  private static String asciiLower(String s) {
+    StringBuilder b = new StringBuilder(s.length());
+    for (char c : s.toCharArray()) b.append(c >= 'A' && c <= 'Z' ? (char) (c + 32) : c);
+    return b.toString();
+  }
+
+  private static Map<String, Object> result(boolean ok, String decision, Long amount, Object payee, List<String> reasons) {
+    Map<String, Object> r = new LinkedHashMap<>();
+    r.put("ok", ok); r.put("decision", decision); r.put("amount_paise", amount); r.put("payee", payee); r.put("reasons", reasons);
+    return r;
+  }
+
+  /** Reads a query string the way a browser's URLSearchParams does: '+' is a space, a bad %-escape is kept, every name and value is kept in order. */
+  private static List<String[]> upiQuery(String qs) {
+    List<String[]> out = new ArrayList<>();
+    for (String part : qs.split("&", -1)) {
+      if (part.isEmpty()) continue;
+      int eq = part.indexOf('=');
+      out.add(new String[] { formDecode(eq < 0 ? part : part.substring(0, eq)), eq < 0 ? "" : formDecode(part.substring(eq + 1)) });
+    }
+    return out;
+  }
+
+  private static String formDecode(String s) {
+    byte[] in = s.replace('+', ' ').getBytes(StandardCharsets.UTF_8);
+    java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+    for (int i = 0; i < in.length; i++) {
+      if (in[i] == '%' && i + 2 < in.length && Character.digit(in[i + 1], 16) >= 0 && Character.digit(in[i + 2], 16) >= 0) {
+        b.write(Character.digit(in[i + 1], 16) * 16 + Character.digit(in[i + 2], 16)); i += 2;
+      } else b.write(in[i]);
+    }
+    try {   // not valid UTF-8: one replacement character, as in every other SDK
+      return StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(b.toByteArray())).toString();
+    } catch (java.nio.charset.CharacterCodingException e) { return "\ufffd"; }
+  }
+
+  private static final Pattern PLAIN_DECIMAL = Pattern.compile("^-?[0-9]+(\\.[0-9]+)?$");
+
+  /** A JSON number, or a string that is a plain decimal; anything else is absent. */
+  private static Double number(Object v) {
+    double d;
+    if (v instanceof Number) d = ((Number) v).doubleValue();
+    else if (v instanceof String && PLAIN_DECIMAL.matcher((String) v).matches()) d = Double.parseDouble((String) v);
+    else return null;
+    return Double.isFinite(d) ? d : null;
+  }
+
+  /** Paise the Indian way: ₹1,23,456.78, with no paise when there are none. */
+  static String rupees(long p) {
+    String sign = p < 0 ? "-" : "";
+    p = Math.abs(p);
+    String digits = Long.toString(p / 100);
+    if (digits.length() > 3) {
+      StringBuilder head = new StringBuilder(digits.substring(0, digits.length() - 3));
+      for (int i = head.length() - 2; i > 0; i -= 2) head.insert(i, ',');
+      digits = head + "," + digits.substring(digits.length() - 3);
+    }
+    return "₹" + sign + digits + (p % 100 != 0 ? String.format(java.util.Locale.ROOT, ".%02d", p % 100) : "");
+  }
 
   private static final Pattern SIGNATURE = Pattern.compile("^t=(\\d+),v1=([0-9a-f]{64})$");
 

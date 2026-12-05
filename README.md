@@ -92,8 +92,10 @@ check = wavly.checks.create({"mandate": mandate_id, "purchase": {"item": "Hotel"
 From your application directory:
 
 ```bash
-node thewavly-open/sdk/verify/wavly-verify.mjs wavly-evidence-chk_123.json
+node thewavly-open/sdk/verify/wavly-verify.mjs wavly-evidence-chk_123.json --jwks https://thewavly.com/v1/orgs/org_…/jwks
 ```
+
+Pass the organisation's published keys with `--jwks` (a URL or a saved file): then exit code 0 means everything verifies against them. Without `--jwks` the verifier checks against the keys inside the pack, which shows the pack is intact but not who signed it, and exits with 3. Anyone can make a pack with their own keys and another organisation's name.
 
 The verifier checks each of these:
 - every mandate version's signature and hash chain;

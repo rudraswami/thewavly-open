@@ -5,8 +5,10 @@ This document describes every signed object TheWavly produces or accepts, so any
 A reference verifier with no dependencies is in [`sdk/verify/wavly-verify.mjs`](../sdk/verify/wavly-verify.mjs). It checks a whole evidence pack offline:
 
 ```bash
-node sdk/verify/wavly-verify.mjs wavly-evidence-chk_….json
+node sdk/verify/wavly-verify.mjs wavly-evidence-chk_….json --jwks https://thewavly.com/v1/orgs/org_…/jwks
 ```
+
+Pass the organisation's published keys with `--jwks` (a URL or a saved file): then exit code 0 means everything verifies against them. Without `--jwks` the verifier checks against the keys inside the pack, which shows the pack is intact but not who signed it, and exits with 3. Anyone can make a pack with their own keys and another organisation's name.
 
 ## 1. Keys
 
@@ -16,9 +18,10 @@ Each organisation signs with Ed25519 keys and publishes them, with no authentica
 GET /v1/orgs/{org}/jwks
 ```
 
-The response is `{"keys": [{"kty":"OKP","crv":"Ed25519","x":"…","kid":"…","status":"active"|"retired"}]}`.
+The response is `{"keys": [{"kty":"OKP","crv":"Ed25519","x":"…","kid":"…","status":"active"|"retired"|"revoked"}]}`.
 
 - Retired keys stay published, so old records still verify.
+- A key the organisation believes may have leaked is published with `"status": "revoked"`. A verifier must refuse anything signed with a revoked key, genuine records included, because it cannot tell them from forgeries.
 - Evidence packs carry a copy of the keys. A careful verifier compares that copy with the published one.
 
 ## 2. TheWavly token

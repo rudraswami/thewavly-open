@@ -79,6 +79,10 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(Wavly.verify_token(c["receipt"], jwks)["decision"], "proceed")
         with self.assertRaises(ValueError):
             Wavly.verify_token(c["receipt"][:-4] + "AAAA", jwks)
+        # A key the organisation revoked is refused, even with a valid signature
+        revoked = {"keys": [dict(k, status="revoked") for k in jwks["keys"]]}
+        with self.assertRaisesRegex(ValueError, "revoked"):
+            Wavly.verify_token(c["receipt"], revoked)
 
         stop = wavly.checks.create({"mandate": m["id"], "purchase": {"item": "Laptop", "amount_paise": 100}})
         self.assertEqual(stop["decision"], "stop")
@@ -122,10 +126,12 @@ class EndToEnd(unittest.TestCase):
         signed2 = wavly.checks.create({"mandate": m["id"], "purchase": purchase, "agent_signature": Wavly.sign_check(epriv, m["id"], purchase)})
         self.assertEqual(signed2["agent_verification"]["status"], "verified")
 
-        # Reconciliation: the debit for the signed check matches; an unknown one is flagged
-        self.assertEqual(wavly.payments.record({"payment_reference": "PY-RRN-9", "amount_paise": 100000, "payee": "sarees@okhdfc", "source": "razorpay"})["status"], "matched")
+        # Reconciliation: two identical held checks make a payee-and-amount match ambiguous, so it waits; naming the
+        # check matches it; an unknown debit is flagged
+        self.assertEqual(wavly.payments.record({"payment_reference": "PY-RRN-8", "amount_paise": 100000, "payee": "sarees@okhdfc", "source": "razorpay"})["status"], "unchecked")
+        self.assertEqual(wavly.payments.record({"payment_reference": "PY-RRN-9", "amount_paise": 100000, "payee": "sarees@okhdfc", "source": "razorpay", "check": signed2["id"]})["status"], "matched")
         self.assertEqual(wavly.payments.record({"payment_reference": "PY-RRN-10", "amount_paise": 500, "payee": "x@okaxis"})["status"], "unchecked")
-        self.assertEqual(wavly.payments.list(status="unchecked")["summary"]["unchecked"]["count"], 1)
+        self.assertEqual(wavly.payments.list(status="unchecked")["summary"]["unchecked"]["count"], 2)
 
         erased = wavly.end_users.erase({"approved_by": "py_user"})
         self.assertEqual(erased["mandates"], 1)

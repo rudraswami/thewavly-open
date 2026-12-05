@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, Optional
 
-__all__ = ["Wavly", "WavlyError", "DEFAULT_BASE_URL", "canonical", "sign_check", "key_id", "__version__"]
+__all__ = ["Wavly", "WavlyError", "DEFAULT_BASE_URL", "canonical", "sign_check", "key_proof", "key_id", "__version__"]
 __version__ = "0.2.0"
 DEFAULT_BASE_URL = "https://thewavly.com"
 JSON = Dict[str, Any]
@@ -105,6 +105,11 @@ class _Checks(_Resource):
 
     def report_outcome(self, check_id: str, body: JSON, idempotency_key: Optional[str] = None) -> JSON:
         return self._c.request("POST", "/v1/checks/" + _id(check_id) + "/outcome", body, idempotency_key)
+
+    def compare_payment_request(self, check_id: str, request: str) -> JSON:
+        """The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as
+        evidence. A mismatch releases the check's hold. Offline, use Wavly.compare_upi_request(check, request)."""
+        return self._c.request("POST", "/v1/checks/" + _id(check_id) + "/payment_request", {"request": request})
 
     def evidence(self, check_id: str) -> JSON:
         return self._c.request("GET", "/v1/checks/" + _id(check_id) + "/evidence")
@@ -270,6 +275,34 @@ def sign_check(private_jwk: JSON, mandate: str, purchase: JSON, iat: Optional[in
     return signing_input.decode() + "." + _b64u_enc(sig)
 
 
+def key_proof(private_jwk: JSON, agent: str, iat: Optional[int] = None) -> str:
+    """Proof that you hold the key you register in the public registry: pass it as ``proof`` when adding the key.
+    Required for live keys. ``agent`` is the registry agent's id or handle. Needs the ``cryptography`` package."""
+    try:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+        from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+    except ImportError:  # pragma: no cover
+        raise ImportError('Making a key proof needs the cryptography package: pip install "thewavly[verify]"') from None
+    if not private_jwk.get("d"):
+        raise ValueError("Sign with the private key: this JWK has no 'd'")
+    alg = "EdDSA" if private_jwk.get("kty") == "OKP" and private_jwk.get("crv") == "Ed25519" else "ES256" if private_jwk.get("crv") == "P-256" else None
+    if not alg:
+        raise ValueError("The key must be Ed25519 (OKP) or P-256 (EC)")
+    header = {"alg": alg, "typ": "wavly-key-proof+jws"}
+    payload = {"agent": agent, "kid": key_id(private_jwk), "iat": int(time.time()) if iat is None else iat}
+    signing_input = (_b64u_enc(json.dumps(header, separators=(",", ":")).encode()) + "." +
+                     _b64u_enc(json.dumps(payload, separators=(",", ":")).encode())).encode()
+    d = _b64u_dec(private_jwk["d"])
+    if alg == "EdDSA":
+        sig = ed25519.Ed25519PrivateKey.from_private_bytes(d).sign(signing_input)
+    else:
+        der = ec.derive_private_key(int.from_bytes(d, "big"), ec.SECP256R1()).sign(signing_input, ec.ECDSA(hashes.SHA256()))
+        r, s = decode_dss_signature(der)
+        sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    return signing_input.decode() + "." + _b64u_enc(sig)
+
+
 class _Payments(_Resource):
     def record(self, body: JSON, idempotency_key: Optional[str] = None) -> JSON:
         """Report a real debit; TheWavly matches it to the check that allowed it, or flags it."""
@@ -358,6 +391,111 @@ class Wavly:
                 raise
 
     # ---- for agents at checkout ----------------------------------------------------------------------------------------
+    @staticmethod
+    def compare_upi_request(check: JSON, request: Any) -> JSON:
+        """A UPI payment request (a upi://pay link, or the text of its QR code) compared with the purchase a check
+        allowed, before anyone pays it. Catches a request for more than was checked, or to another payee, which a UPI PIN
+        does not. Works offline. Returns {ok, decision: "match" | "mismatch" | "unknown", amount_paise, payee, reasons}.
+        The same rule as every other SDK, held to it by a differential test: ASCII case only, nothing trimmed, and an
+        input of the wrong type counts as absent."""
+        import math
+        import re
+        plain = lambda v: isinstance(v, dict)
+        lower = lambda v: re.sub(r"[A-Z]", lambda m: m.group(0).lower(), v)
+        wf = lambda v: re.sub("[\ud800-\udfff]", "\ufffd", v)  # a lone surrogate (pairs are already one character here)
+        string = lambda v: wf(v) if isinstance(v, str) else None
+
+        def num(v: Any) -> float:
+            if isinstance(v, bool):
+                return math.nan
+            if isinstance(v, (int, float)):
+                return float(v)
+            if isinstance(v, str) and re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", v):
+                return float(v)
+            return math.nan
+
+        def rs(p: int) -> str:
+            n = abs(p)
+            digits = str(n // 100)
+            if len(digits) > 3:  # Indian grouping: 1,23,45,678
+                head, tail = digits[:-3], digits[-3:]
+                head = ",".join([head[max(0, i - 2):i] for i in range(len(head), 0, -2)][::-1])
+                digits = head + "," + tail
+            return "₹" + ("-" if p < 0 else "") + digits + ("." + str(n % 100).zfill(2) if n % 100 else "")
+
+        def decode(s: str) -> str:
+            # %-escapes decoded, then read as UTF-8; a value that is not valid UTF-8 is one "\ufffd"
+            u, b, i = s.replace("+", " ").encode("utf-8"), bytearray(), 0
+            while i < len(u):
+                if u[i] == 37 and i + 2 < len(u) and all(chr(c) in "0123456789abcdefABCDEF" for c in u[i + 1:i + 3]):
+                    b.append(int(u[i + 1:i + 3], 16)); i += 3
+                else:
+                    b.append(u[i]); i += 1
+            try:
+                return b.decode("utf-8")
+            except UnicodeDecodeError:
+                return "\ufffd"
+
+        def query(qs: str) -> list:
+            out = []
+            for part in qs.split("&"):
+                if part:
+                    k, eq, v = part.partition("=")
+                    out.append((decode(k), decode(v) if eq else ""))
+            return out
+
+        text = request if isinstance(request, str) else (request["link"] if plain(request) and isinstance(request.get("link"), str) else "")
+        text = wf(text)
+        # JavaScript's \s, spelled out: Python's own also stops at \x1c-\x1f and not at \ufeff
+        ws = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+        links = list(dict.fromkeys(l.replace("&amp;", "&") for l in re.findall("upi://pay\\?[^" + ws + "\"'<>\\\\]+", text, re.I | re.A)))
+        q = query(links[0][links[0].index("?") + 1:]) if links else None
+        obj = request if q is None and plain(request) else None
+        # Names are read in any case, and every value is kept: a request that states its amount twice is not trusted with either
+        every = lambda k: [v for n, v in (q or []) if lower(n) == k]
+        one = lambda k: (every(k) or [None])[0]
+        if q is None and obj is None:
+            return {"ok": False, "decision": "unknown", "amount_paise": None, "payee": None, "reasons": ["No UPI payment request was found to compare."]}
+        payee = one("pa") if q is not None else string(obj.get("payee"))
+        currency = (one("cu") if q is not None else string(obj.get("currency"))) or "INR"
+        amount = None
+        if q is not None:
+            am = one("am")
+            if am is not None and re.fullmatch(r"[0-9]{1,9}(\.[0-9]{1,2})?", am):
+                amount = round(float(am) * 100)
+        else:
+            op = num(obj.get("amount_paise"))
+            if math.isfinite(op) and op == int(op) and 0 <= op < 1e11:
+                amount = int(op)
+        c = check if plain(check) else {}
+        allowed = c.get("purchase") if plain(c.get("purchase")) else {}
+        want = string(allowed.get("payee")) or ""
+        lim = num(allowed.get("amount_paise") if allowed.get("amount_paise") is not None else c.get("amount_paise"))
+        mx = max(0, math.floor(lim)) if math.isfinite(lim) else None  # below zero means nothing: zero
+        reasons = []
+        if not (c.get("decision") == "proceed" or c.get("status") in ("held", "paid")):
+            reasons.append("The check did not allow this payment.")
+        if amount is None:
+            reasons.append("The request states no amount, so nothing limits what it takes.")
+        elif mx is None:  # fail closed
+            reasons.append("The check states no amount to compare it with.")
+        elif amount > mx:
+            reasons.append("It asks " + rs(amount) + ", " + rs(amount - mx) + " more than the " + rs(mx) + " checked.")
+        if want and not payee:
+            reasons.append("It names no payee.")
+        elif want and lower(payee) != lower(want):
+            reasons.append("It pays " + payee + ", not " + want + ".")
+        if lower(currency) != "inr":
+            reasons.append("It is in " + currency + ", not INR.")
+        for k, what in (("pa", "payee"), ("am", "amount"), ("cu", "currency")):
+            if len(set(every(k))) > 1:
+                reasons.append("It states more than one " + what + ", so what it would pay is unclear.")
+        if len(links) > 1:
+            reasons.append("It holds " + str(len(links)) + " different payment requests, so which one is paid is unclear.")
+        ok = not reasons
+        return {"ok": ok, "decision": "match" if ok else ("unknown" if amount is None and len(reasons) == 1 else "mismatch"),
+                "amount_paise": amount, "payee": payee, "reasons": reasons}
+
     @staticmethod
     def checkout_headers(check: JSON, agent: str) -> Dict[str, str]:
         """The headers a store that takes TheWavly reads: the agent's identity and the single-use payment token."""
@@ -484,6 +622,8 @@ class Wavly:
         jwk = next((k for k in keys if k.get("kid") == payload.get("kid")), None)
         if not jwk:
             raise ValueError("No published key matches this token")
+        if jwk.get("status") == "revoked":
+            raise ValueError("Signed with a key the organisation revoked, so it may have been forged")
         try:
             Ed25519PublicKey.from_public_bytes(_b64u(jwk["x"])).verify(_b64u(sig), body.encode())
         except InvalidSignature:

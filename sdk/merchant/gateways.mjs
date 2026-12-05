@@ -35,9 +35,13 @@ export function razorpayGateway({ keyId, keySecret, webhookSecret, baseUrl = "ht
       if (!res.ok) throw new GatewayError("Razorpay", res.status, null);
       const data = await res.json();
       const candidates = attempt.gateway_reference ? [data] : data.items;
-      if (!Array.isArray(candidates) || (!attempt.gateway_reference && candidates.length >= 100)) return null;
+      // null means "no such order", which can let the approval go: so a result that cannot rule an order out (a full page
+      // of search results, or more than one match) is an error, never null
+      if (!Array.isArray(candidates)) throw new GatewayError("Razorpay", res.status, null);
+      if (!attempt.gateway_reference && candidates.length >= 100) throw new GatewayError("Razorpay", "ambiguous: 100 or more orders share this receipt", null);
       const matches = candidates.filter(row => this.matchesOrder(row, attempt));
-      return matches.length === 1 ? matches[0] : null;
+      if (matches.length > 1) throw new GatewayError("Razorpay", "ambiguous: " + matches.length + " orders match this checkout", null);
+      return matches[0] || null;
     },
     isPaid(order) { return order?.status === "paid"; },
     async disposition(order) {
@@ -52,6 +56,37 @@ export function razorpayGateway({ keyId, keySecret, webhookSecret, baseUrl = "ht
     // The gateway order a payment.failed event is about
     failedOrderId(event) { return event?.event === "payment.failed" ? event.payload?.payment?.entity?.order_id || null : null; },
     reference(order) { return order.id; },
+    // Contest a chargeback with TheWavly's payment evidence (and any of your own documents). Uploads each document with
+    // purpose dispute_evidence, then PATCH /v1/disputes/{id}/contest. Saves a draft unless action is "submit", so a person
+    // can review it in the Razorpay Dashboard first; a submitted contest cannot be edited.
+    async contestDispute({ disputeId, evidencePdf, summary, action = "draft", amount_paise, documents = [] }) {
+      if (!/^disp_[A-Za-z0-9]{6,40}$/.test(String(disputeId || ""))) throw new TypeError("disputeId must be a Razorpay dispute id, disp_…");
+      if (!["draft", "submit"].includes(action)) throw new TypeError('action must be "draft" or "submit"');
+      if (!(evidencePdf instanceof Uint8Array) || evidencePdf.length < 5 || Buffer.from(evidencePdf.subarray(0, 5)).toString("latin1") !== "%PDF-")
+        throw new TypeError("evidencePdf must be the PDF from wavly.evidence(order, { format: \"pdf\" })");
+      const upload = async ({ name, bytes, type = "application/pdf" }) => {
+        const form = new FormData();
+        form.append("purpose", "dispute_evidence");
+        form.append("file", new Blob([bytes], { type }), name);
+        const res = await f(baseUrl + "/v1/documents", { method: "POST", headers: auth, body: form });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.id) throw new GatewayError("Razorpay", res.status, body);
+        return body.id;
+      };
+      const wavlyDoc = await upload({ name: "thewavly-payment-evidence.pdf", bytes: evidencePdf });
+      // Your own documents go under Razorpay's evidence kinds, such as shipping_proof or proof_of_service
+      const kinds = {};
+      for (const d of documents) {
+        if (!d?.kind || !/^[a-z_]{3,40}$/.test(d.kind)) throw new TypeError("each document needs a kind, such as shipping_proof");
+        (kinds[d.kind] ||= []).push(await upload(d));
+      }
+      const body = { summary: String(summary || "The customer's AI agent bought this with the customer's prior authorisation. The attached TheWavly evidence shows the purchase was checked against the customer's own rules before payment, with its signed receipt.").slice(0, 1000),
+        ...kinds, others: [{ type: "agent_purchase_authorisation", document_ids: [wavlyDoc] }], action, ...(Number.isInteger(amount_paise) ? { amount: amount_paise } : {}) };
+      const res = await f(baseUrl + "/v1/disputes/" + encodeURIComponent(disputeId) + "/contest", { method: "PATCH", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify(body) });
+      const out = await res.json().catch(() => null);
+      if (!res.ok) throw new GatewayError("Razorpay", res.status, out);
+      return out;
+    },
   };
 }
 

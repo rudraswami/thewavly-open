@@ -55,3 +55,15 @@ headers, err := wavly.CheckoutHeaders(c, "acme-travelbot")   // Wavly-Agent and 
 Register the agent and its key with `client.Registry`. Use `wavly.PublicJWK(privateKey)` for the key and `wavly.KeyID` for its id.
 
 For merchants, no key needed: call `wavly.VerifyOrder(ctx, "", agent, token)` before charging, then `wavly.RedeemPaymentToken(...)` once.
+
+## Check a UPI payment request before anyone pays it
+
+A UPI PIN confirms a payment; it does not check it. Compare the `upi://pay` link or QR text the shop produced with the check first:
+
+```go
+r := wavly.CompareUpiRequest(c, qrTextOrUpiLink)   // offline
+if r["ok"] != true { /* do not show or pay it: r["reasons"] says why, e.g. "It asks ₹892, ₹528.71 more than the ₹363.29 checked." */ }
+saved, err := client.Checks.ComparePaymentRequest(ctx, c["id"].(string), qrTextOrUpiLink)   // the same, recorded as evidence; a mismatch releases the hold
+```
+
+It checks the amount, the payee, the currency and that the check allowed paying. A request with no amount is `unknown`, never a match; one that states its amount, payee or currency twice, or a text with two different requests, is a `mismatch`. A test keeps its answers identical to the JavaScript, Python and Java SDKs.
