@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/guard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Make the TheWavly check impossible to skip: hold an MCP server's order and payment tools until TheWavly answers.",
   "type": "module",
   "main": "guard.mjs",

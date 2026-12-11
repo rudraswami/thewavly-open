@@ -132,7 +132,7 @@ export function createHandlers(client) {
   const tools = toolsFor(watch ? "watch" : "enforce");
   return async function handle(msg) {
     const reply = result => ({ jsonrpc: "2.0", id: msg.id, result });
-    if (msg.method === "initialize") return reply({ protocolVersion: msg.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "wavly", version: "0.2.0" },
+    if (msg.method === "initialize") return reply({ protocolVersion: msg.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "wavly", version: "0.3.0" },
       instructions: (client.sandbox ? "Sandbox: no TheWavly key is set, so checks run on this machine as practice and nothing is recorded. " : "") + (watch ? "Watch mode: before paying for anything on the user's behalf, call wavly_check_purchase so TheWavly records it, then pay as you normally would. It never blocks a payment."
         : "Before paying for anything on the user's behalf, call wavly_check_purchase and follow its decision.") });
     if (msg.method === "ping") return reply({});
@@ -179,7 +179,8 @@ if (isMain()) {
   // Without a key the server runs as a sandbox: the same rules, checked on this machine and kept in memory, so a builder
   // (or a directory inspecting the server) can call every tool before signing up. Every answer says it is a sandbox.
   // A key that is set but malformed is a mistake, not a choice: each call says how to fix it.
-  const key = (process.env.WAVLY_API_KEY || "").trim();
+  // An MCP Bundle host leaves an optional setting it has no value for as the literal "${user_config.api_key}": treat that as no key
+  const rawKey = (process.env.WAVLY_API_KEY || "").trim(), key = /^\$\{[^}]*\}$/.test(rawKey) ? "" : rawKey;
   if (!key) process.stderr.write("TheWavly: no WAVLY_API_KEY, so running as a sandbox. Checks run on this machine and nothing is recorded or signed. A free test key is at https://thewavly.com/app\n");
   const client = !key ? createSandbox({ mode }) : !/^sk_(test|live)_/.test(key) ? keyless(mode) : new Wavly(key, { ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}), agent: agentFromEnv(process.env), mode,
     // stdout carries the protocol, so watch-mode warnings go to stderr, where MCP clients log them

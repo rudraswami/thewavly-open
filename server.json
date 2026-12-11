@@ -7,21 +7,21 @@
     "url": "https://github.com/rudraswami/thewavly-open",
     "source": "github"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/rudraswami/thewavly-open/releases/download/mcpb-0.2.0/thewavly-mcp-0.2.0.mcpb",
-      "version": "0.2.0",
-      "fileSha256": "63bc639b2ae7fdde421377a18015cfe14da0e88955f4993da1e57a2ec0d1b5f7",
+      "identifier": "https://github.com/rudraswami/thewavly-open/releases/download/mcpb-0.3.0/thewavly-mcp-0.3.0.mcpb",
+      "version": "0.3.0",
+      "fileSha256": "a49384cdb6bd592d0df2063cee7be5768ba82dc7d8afb1c91c607043cae6e649",
       "transport": {
         "type": "stdio"
       },
       "environmentVariables": [
         {
           "name": "WAVLY_API_KEY",
-          "description": "Your TheWavly secret key. A test key (sk_test_…) is free.",
-          "isRequired": true,
+          "description": "Your TheWavly secret key. A test key (sk_test_…) is free. Leave it out to practise in a local sandbox.",
+          "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
