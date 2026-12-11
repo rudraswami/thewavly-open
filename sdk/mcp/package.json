@@ -11,18 +11,36 @@
   },
   "mcpName": "io.github.rudraswami/wavly",
   "license": "Apache-2.0",
+  "keywords": [
+    "mcp-server",
+    "model-context-protocol",
+    "ai-agents",
+    "agentic-payments",
+    "agent-payments",
+    "payments",
+    "upi",
+    "mandate",
+    "ap2",
+    "mcp",
+    "fraud-prevention",
+    "india"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rudraswami/thewavly-open.git",
     "directory": "sdk/mcp"
   },
   "homepage": "https://thewavly.com",
+  "bugs": {
+    "url": "https://github.com/rudraswami/thewavly-open/issues"
+  },
   "publishConfig": {
     "access": "public"
   },
   "files": [
     "server.mjs",
     "wavly-client.mjs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ]
 }

@@ -13,17 +13,36 @@
     "node": ">=20"
   },
   "license": "Apache-2.0",
+  "keywords": [
+    "verify",
+    "ed25519",
+    "evidence",
+    "ai-agents",
+    "agentic-payments",
+    "agent-payments",
+    "payments",
+    "upi",
+    "mandate",
+    "ap2",
+    "mcp",
+    "fraud-prevention",
+    "india"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rudraswami/thewavly-open.git",
     "directory": "sdk/verify"
   },
   "homepage": "https://thewavly.com",
+  "bugs": {
+    "url": "https://github.com/rudraswami/thewavly-open/issues"
+  },
   "publishConfig": {
     "access": "public"
   },
   "files": [
     "wavly-verify.mjs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ]
 }
