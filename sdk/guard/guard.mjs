@@ -21,6 +21,11 @@
 //                       "reference": "args.cart_id" },              // optional: the order's own id, so a retried call cannot pay twice
 //         "reference": "result.order_id" } } }
 //
+// Watch mode (mode: "watch", or WAVLY_MODE=watch for the command): for a pilot beside a live agent. Every call goes
+// through exactly as it would without the Guard. Each order is still checked, as a watch-only check, and a payment request
+// in the result is still compared and recorded, so the report shows what TheWavly would have asked about or stopped. If
+// TheWavly cannot be reached, or the order cannot be read, the call goes through anyway (fail open) and the check is skipped.
+//
 // Paths start with args (the tool call's arguments), resolved (the resolve tool's result) or result (the order tool's
 // result, for the payment reference). Amounts may be given as amount_paise or amount_rupees.
 import { createHash } from "node:crypto";
@@ -159,13 +164,34 @@ async function gate({ wavly, mandate, agent, waiting }, name, purchase) {
   }
 }
 
+// Watch mode: record the check and always allow. Never throws.
+async function watchGate({ wavly, mandate, agent }, purchase) {
+  try {
+    const c = await wavly.checks.create({ mandate, purchase, mode: "watch", ...(agent ? { agent } : {}) });
+    return c && c.id ? c : null;
+  } catch (e) { watchError(wavly, e); return null; }
+}
+function watchError(wavly, e) {
+  try { if (typeof wavly?._watchError === "function" && wavly.mode === "watch") wavly._watchError(e); else console.warn("TheWavly watch mode: the check was skipped: " + (e?.message || e)); } catch {}
+}
+// In watch mode a payment request is recorded as evidence and never held back
+async function watchPaymentRequest(wavly, check, request) {
+  if (typeof request !== "string" || !wavly?.checks?.comparePaymentRequest) return;
+  try { await wavly.checks.comparePaymentRequest(check.id, request); } catch (e) { watchError(wavly, e); }
+}
+const isWatch = (mode, wavly) => {
+  if (mode !== undefined && mode !== null && mode !== "enforce" && mode !== "watch") throw new Error('TheWavly Guard mode must be "enforce" or "watch"');
+  return (mode ?? wavly?.mode) === "watch";
+};
+
 const needMandate = (wavly, mandate) => {
   if (!wavly) throw new Error("TheWavly Guard needs a TheWavly client");
   if (!/^mdt_/.test(mandate || "")) throw new Error("TheWavly Guard needs the mandate id (mdt_…) from your configuration or WAVLY_MANDATE");
 };
 
-export function createGuard({ wavly, mandate, tools, callTool, agent }) {
+export function createGuard({ wavly, mandate, tools, callTool, agent, mode }) {
   needMandate(wavly, mandate);
+  const watch = isWatch(mode, wavly);
   const waiting = new Map(); // purchase key → check id, while the user is asked
 
   return {
@@ -178,9 +204,14 @@ export function createGuard({ wavly, mandate, tools, callTool, agent }) {
       if (spec.resolve) {
         const rargs = Object.fromEntries(Object.entries(spec.resolve.arguments || {}).map(([k, path]) => [k, value(path, { args })]));
         try { const r = await callTool(spec.resolve.tool, rargs); if (r?.isError) throw new Error("it returned an error"); resolved = resultData(r); }
-        catch (e) { return { allow: false, result: refuse("TheWavly Guard could not read the order from " + spec.resolve.tool + " (" + (e.message || e) + "). Nothing was ordered.", { decision: "error" }) }; }
+        catch (e) { if (watch) { watchError(wavly, new Error("could not read the order from " + spec.resolve.tool + " (" + (e.message || e) + ")")); return { allow: true, check: null }; }
+          return { allow: false, result: refuse("TheWavly Guard could not read the order from " + spec.resolve.tool + " (" + (e.message || e) + "). Nothing was ordered.", { decision: "error" }) }; }
       }
       const purchase = buildPurchase(spec.purchase, { args, resolved });
+      if (watch) {
+        if (!purchase) { watchError(wavly, new Error("could not read the item and amount of this order")); return { allow: true, check: null }; }
+        return { allow: true, check: await watchGate({ wavly, mandate, agent }, purchase) };
+      }
       if (!purchase) return { allow: false, result: refuse("TheWavly Guard could not read the item and amount of this order. Nothing was ordered.", { decision: "error" }) };
       const g = await gate({ wavly, mandate, agent, waiting }, name, purchase);
       return g.allow ? g : { allow: false, result: refuse(g.message, g.wavly) };
@@ -189,6 +220,18 @@ export function createGuard({ wavly, mandate, tools, callTool, agent }) {
     // After the real tool ran: report the outcome so budgets stay right, and give the agent the receipt link
     async after(name, args, check, result) {
       const failed = !result || result.isError;
+      if (watch) {
+        // Record what TheWavly would have said; the result goes to the agent unchanged
+        if (!check) return result;
+        if (!failed) {
+          const data = resultData(result), named = tools[name].payment_request ? value(tools[name].payment_request, { args, result: data }) : undefined;
+          const request = named ?? upiIn(result);
+          if (request !== undefined) await watchPaymentRequest(wavly, check, request);
+        }
+        const ref = value(tools[name].reference, { args, result: resultData(result) });
+        try { await wavly.checks.reportOutcome(check.id, failed ? { status: "failed" } : { status: "paid", payment_reference: String(ref || "mcp-" + Date.now()).slice(0, 120) }); } catch (e) { watchError(wavly, e); }
+        return result;
+      }
       // A UPI payment request in the result (where payment_request points, or anywhere in it) must match the check,
       // or it is held back from the agent and the user: nobody is asked to pay more than was checked, or someone else
       if (!failed) {
@@ -239,12 +282,35 @@ export function guardHandler(handle, options) {
 // the outcome is then reported with reference(result, ...args). Otherwise the function is not called, and the wrapper
 // returns { ordered: false, decision, message, check_id, approval_url } for the agent to act on. A string result gets the
 // receipt link appended; a plain-object result gets a wavly field with it. Anything unreadable fails closed.
-export function guardFunction(fn, { wavly, mandate, purchase, reference, paymentRequest, agent, name } = {}) {
+export function guardFunction(fn, { wavly, mandate, purchase, reference, paymentRequest, agent, name, mode } = {}) {
   needMandate(wavly, mandate);
+  const watch = isWatch(mode, wavly);
   if (typeof fn !== "function") throw new Error("guardFunction needs the function that pays or places the order");
   if (typeof purchase !== "function") throw new Error("guardFunction needs purchase(...args), returning the purchase to check");
   const waiting = new Map(), label = name || fn.name || "payment";
   const refusal = (message, s) => ({ ordered: false, decision: s.decision, message, ...(s.check_id ? { check_id: s.check_id } : {}), ...(s.approval_url ? { approval_url: s.approval_url } : {}) });
+  if (watch) return async function watched(...args) {
+    // Watch mode: fn always runs, with its own result and errors; TheWavly only records what it would have said
+    let check = null;
+    try {
+      const p = await purchase(...args);
+      const spec = p && typeof p === "object" ? { ...p } : null;
+      if (spec && spec.amount_paise === undefined && spec.amount_rupees !== undefined) { spec.amount_paise = Math.round(Number(spec.amount_rupees) * 100); delete spec.amount_rupees; }
+      if (!spec || typeof spec.item !== "string" || !spec.item || !Number.isInteger(spec.amount_paise) || spec.amount_paise <= 0) throw new Error("could not read the item and amount of this order");
+      check = await watchGate({ wavly, mandate, agent }, spec);
+    } catch (e) { watchError(wavly, e); }
+    if (!check) return fn(...args);
+    let result;
+    try { result = await fn(...args); }
+    catch (e) { try { await wavly.checks.reportOutcome(check.id, { status: "failed" }); } catch {} throw e; }
+    try {
+      const request = paymentRequest ? await Promise.resolve().then(() => paymentRequest(result, ...args)).catch(() => undefined) : upiIn(result);
+      if (request !== undefined && request !== null) await watchPaymentRequest(wavly, check, request);
+      let ref; try { ref = reference ? await reference(result, ...args) : undefined; } catch {}
+      await wavly.checks.reportOutcome(check.id, { status: "paid", payment_reference: String(ref || label + "-" + Date.now()).slice(0, 120) });
+    } catch (e) { watchError(wavly, e); }
+    return result;
+  };
   return async function guarded(...args) {
     let p;
     try { p = await purchase(...args); } catch (e) { return refusal("TheWavly Guard could not read this order (" + String(e.message || e).slice(0, 120) + "). Nothing was ordered.", { decision: "error" }); }

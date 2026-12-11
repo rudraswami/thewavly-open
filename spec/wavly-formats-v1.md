@@ -86,6 +86,7 @@ The receipt is TheWavly's answer to one check.
 | `purchase` | `H(JSON of the purchase as shown in the check)`. |
 | `amount_paise` | The amount checked. |
 | `agent`, `agent_kid` | Present only when the check was signed by a registered agent key (section 4). |
+| `mode` | Present only as `"watch"`, for a watch-only check: TheWavly recorded the decision it would have given beside a live agent, and nothing acted on it. Such a receipt is never permission to pay, whatever its `decision`. Absent means the decision was meant to be acted on. |
 
 ### 2.3 Dispute finding (`typ: "finding"`)
 

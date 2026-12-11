@@ -13,6 +13,13 @@ No dependencies for the API. Verifying signed tokens offline needs the `cryptogr
         pay()
         wavly.checks.report_outcome(check["id"], {"status": "paid", "payment_reference": "RRN 4416"})
 
+Watch mode, for a pilot beside a live agent: every check is recorded as watch-only, nothing is blocked and nobody is
+asked, and an error never reaches your checkout (the check is skipped instead). Pay exactly as you do today:
+
+    wavly = Wavly(key, mode="watch")
+    wavly.checks.create({"mandate": mandate_id, "purchase": purchase})      # never raises
+    report = wavly.reports.checks(check_mode="watch")                        # what it would have asked about or stopped
+
 An agent in TheWavly's public registry passes its identity once; every check is then signed with its key and counts
 toward its public record. At a store that takes TheWavly, send ``Wavly.checkout_headers(check, agent)`` with the order:
 
@@ -34,7 +41,10 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, Optional
 
+import logging
+
 __all__ = ["Wavly", "WavlyError", "DEFAULT_BASE_URL", "canonical", "sign_check", "key_proof", "key_id", "__version__"]
+_log = logging.getLogger("thewavly")
 __version__ = "0.2.0"
 DEFAULT_BASE_URL = "https://thewavly.com"
 JSON = Dict[str, Any]
@@ -88,14 +98,32 @@ class _Mandates(_Resource):
 
 class _Checks(_Resource):
     def create(self, body: JSON, idempotency_key: Optional[str] = None) -> JSON:
-        """With an agent identity, the check names the agent and is signed with its key (unless already signed)."""
-        agent = self._c.agent
-        if agent and body.get("agent_signature") is None:
-            body = dict(body)
-            body.setdefault("agent", agent["id"])
-            if agent.get("private_key"):
-                body["agent_signature"] = sign_check(agent["private_key"], body["mandate"], body["purchase"])
-        return self._c.request("POST", "/v1/checks", body, idempotency_key)
+        """With an agent identity, the check names the agent and is signed with its key (unless already signed).
+
+        In watch mode the check is recorded as watch-only and never raises: if it cannot be made, on_watch_error hears
+        why and you get ``{"object": "check", "mode": "watch", "id": None, "decision": None, "status": "unchecked", "error": …}``."""
+        watch = (body.get("mode") or self._c.mode) == "watch"
+
+        def make() -> JSON:
+            b = body
+            agent = self._c.agent
+            if agent and b.get("agent_signature") is None:
+                b = dict(b)
+                b.setdefault("agent", agent["id"])
+                if agent.get("private_key"):
+                    b["agent_signature"] = sign_check(agent["private_key"], b["mandate"], b["purchase"])
+            if self._c.mode == "watch" and b.get("mode") is None:
+                b = {**b, "mode": "watch"}
+            return self._c.request("POST", "/v1/checks", b, idempotency_key)
+
+        if not watch:
+            return make()
+        try:
+            return make()
+        except Exception as e:  # watch mode: never break the checkout
+            self._c._watch_error(e)
+            return {"object": "check", "mode": "watch", "id": None, "decision": None, "status": "unchecked",
+                    "error": {"message": str(e), "status": getattr(e, "status", None), "code": getattr(e, "code", None)}}
 
     def retrieve(self, check_id: str) -> JSON:
         return self._c.request("GET", "/v1/checks/" + _id(check_id))
@@ -103,8 +131,17 @@ class _Checks(_Resource):
     def list(self, **params: Any) -> JSON:
         return self._c.request("GET", "/v1/checks" + _q(params))
 
-    def report_outcome(self, check_id: str, body: JSON, idempotency_key: Optional[str] = None) -> JSON:
-        return self._c.request("POST", "/v1/checks/" + _id(check_id) + "/outcome", body, idempotency_key)
+    def report_outcome(self, check_id: Optional[str], body: JSON, idempotency_key: Optional[str] = None) -> Optional[JSON]:
+        """In watch mode, best effort: a skipped check (id None) is ignored, and an error never raises."""
+        if self._c.mode != "watch":
+            return self._c.request("POST", "/v1/checks/" + _id(check_id) + "/outcome", body, idempotency_key)
+        if not check_id:
+            return None
+        try:
+            return self._c.request("POST", "/v1/checks/" + _id(check_id) + "/outcome", body, idempotency_key)
+        except Exception as e:
+            self._c._watch_error(e)
+            return None
 
     def compare_payment_request(self, check_id: str, request: str) -> JSON:
         """The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as
@@ -327,10 +364,21 @@ class _Simple(_Resource):
 class Wavly:
     """A client for one TheWavly organisation, authenticated with a secret key (``sk_test_…`` or ``sk_live_…``)."""
 
-    def __init__(self, api_key: str, base_url: str = DEFAULT_BASE_URL, timeout: float = 15.0, max_retries: int = 2,
-                 opener: Optional[Callable[..., Any]] = None, agent: Optional[JSON] = None):
+    def __init__(self, api_key: str, base_url: str = DEFAULT_BASE_URL, timeout: Optional[float] = None, max_retries: Optional[int] = None,
+                 opener: Optional[Callable[..., Any]] = None, agent: Optional[JSON] = None, mode: str = "enforce",
+                 on_watch_error: Optional[Callable[[Exception], Any]] = None):
+        """mode: ``"enforce"`` (the default; act on each decision) or ``"watch"`` (record it, never block). In watch mode
+        a check waits at most 3 seconds by default and is retried once, so TheWavly cannot slow a checkout down much."""
         if not str(api_key or "").startswith(("sk_test_", "sk_live_")):
             raise ValueError("TheWavly needs a secret key that starts with sk_test_ or sk_live_")
+        if mode not in ("enforce", "watch"):
+            raise ValueError('mode must be "enforce" or "watch"')
+        self.mode = mode
+        self.on_watch_error = on_watch_error or (lambda e: _log.warning("TheWavly watch mode: the check was skipped: %s", e))
+        if timeout is None:
+            timeout = 3.0 if mode == "watch" else 15.0
+        if max_retries is None:
+            max_retries = 1 if mode == "watch" else 2
         if agent is not None and (not isinstance(agent, dict) or not agent.get("id")):
             raise ValueError('agent must be {"id": handle_or_id, "private_key": jwk}')
         self.agent = agent
@@ -348,10 +396,27 @@ class Wavly:
                                          list=lambda: r("GET", "/v1/webhook_endpoints"),
                                          delete=lambda i: r("DELETE", "/v1/webhook_endpoints/" + _id(i)))
         self.events = _Simple(self, list=lambda **p: r("GET", "/v1/events" + _q(p)))
+        # What TheWavly said about a period's checks: counts, ranked reasons, each agent's share and examples with
+        # receipts. check_mode="watch" for the watch-only checks alone; from/to are unix seconds (default: last 7 days).
+        self.reports = _Simple(self, checks=lambda **p: r("GET", "/v1/reports/checks" + _q({("from" if k == "from_" else k): v for k, v in p.items()})))
         self.end_users = _Simple(self, erase=lambda b: r("POST", "/v1/end_users/erase", b))
 
     def health(self) -> JSON:
         return self.request("GET", "/v1/health")
+
+    def _watch_error(self, e: Exception) -> None:
+        try:
+            self.on_watch_error(e)
+        except Exception:
+            pass
+
+    @staticmethod
+    def allows_payment(check: Optional[JSON]) -> bool:
+        """Whether to pay, the same line in either mode: in watch mode always (the check only records), otherwise only
+        when the check allows it now (proceed, or an ask the user approved, while its hold lasts)."""
+        if (check or {}).get("mode") == "watch":
+            return True
+        return (check or {}).get("status") == "held"
 
     def request(self, method: str, path: str, body: Optional[JSON] = None, idempotency_key: Optional[str] = None) -> JSON:
         """Sends one request. Writes carry an Idempotency-Key (generated unless given), so a retried write never applies twice."""

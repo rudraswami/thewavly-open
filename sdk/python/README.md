@@ -76,6 +76,19 @@ Working examples are in `examples/frameworks`.
 
 Inside a guarded function, `thewavly.guard.checkout_headers()` returns the `Wavly-Agent` and `Wavly-Payment-Token` headers for a store that takes TheWavly. It needs a client created with `agent=`. `current_check()` returns the check that allowed the call.
 
+## Watch mode, for a pilot
+
+Run TheWavly beside a live agent without changing what it does. Each check is recorded as watch-only with the decision TheWavly would have given; nothing is blocked, nobody is asked, and `checks.create` never raises (it waits at most 3 seconds by default). `@guard(..., mode="watch")` does the same for a guarded function.
+
+```python
+wavly = Wavly(os.environ["WAVLY_API_KEY"], mode="watch")
+check = wavly.checks.create({"mandate": mandate["id"], "purchase": purchase})   # pay as you do today
+wavly.checks.report_outcome(check["id"], {"status": "paid", "payment_reference": order["id"]})
+report = wavly.reports.checks(check_mode="watch")                                 # what it would have asked about or stopped
+```
+
+See [Watch mode in 10 minutes](https://thewavly.com/docs/guides/watch-mode).
+
 ## Disputes, agents and personal data
 
 ```python
