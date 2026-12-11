@@ -16,9 +16,25 @@ export async function startWavly({ apiKey = process.env.WAVLY_API_KEY, baseUrl =
     ({ fileStore } = await import("../website/platform/store.mjs"));
     ({ createPlatform } = await import("../website/platform/http.mjs"));
   } catch {
-    throw new Error("No local TheWavly here. Set WAVLY_API_KEY to a free test key (sk_test_…) from " + baseUrl + "/app to run the bench against the hosted API.");
+    // No platform in this copy (the public repository): the sandbox applies the same published rules on this machine
+    process.stderr.write("No WAVLY_API_KEY: running the bench against the TheWavly sandbox, on this machine. Set a free test key (sk_test_…) from " + baseUrl + "/app to use the hosted API.\n");
+    return sandboxWavly();
   }
   return localWavly(fileStore, createPlatform);
+}
+
+// The TheWavly sandbox, in memory: the same mandate rules, with no account and no network
+export async function sandboxWavly() {
+  const { createSandbox } = await import("../sdk/mcp/sandbox.mjs");
+  const sb = createSandbox();
+  const call = async (path, body) => {
+    if (path === "/v1/mandates") return sb.mandates.create(body);
+    if (path === "/v1/checks") return sb.checks.create(body);
+    const outcome = path.match(/^\/v1\/checks\/([^/]+)\/outcome$/);
+    if (outcome) return sb.checks.reportOutcome(outcome[1], body);
+    throw new Error("The sandbox does not serve " + path);
+  };
+  return { call, close: () => {}, sandbox: true };
 }
 
 // The hosted API, with a test key. Retries politely when rate limited.

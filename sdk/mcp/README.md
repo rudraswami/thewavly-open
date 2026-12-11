@@ -18,6 +18,8 @@ Node 20 or newer and git are required. `npx` fetches the server from this reposi
 }
 ```
 
+**No key yet? It runs as a sandbox.** Leave `WAVLY_API_KEY` out and the server applies the same mandate rules on your machine, in memory, so you can see proceed, ask and stop in your own agent before signing up. Every answer is marked SANDBOX: nothing is recorded or signed, there is no approval link, and everything is gone when the server stops. Use a free test key for real checks. A key that is set but malformed is an error, never a quiet sandbox.
+
 In Claude Code, one command adds it:
 
 ```bash
@@ -30,7 +32,7 @@ Tools:
 
 | Tool | What the agent does with it |
 | --- | --- |
-| `wavly_create_mandate` | Records what the user approved: items, most per purchase, an optional budget, UPI payees |
+| `wavly_create_mandate` | Records what the user approved: items, most per purchase, an optional budget, and anything else they asked for: stores, UPI payees, quantity, number of purchases and terms such as a refundable room |
 | `wavly_check_purchase` | Called right before paying. Returns PROCEED, ASK FIRST (with a link for the user) or STOP, in words the agent follows |
 | `wavly_get_check` | Looks up a check, for example to see whether the user approved |
 | `wavly_report_payment` | Records paid, failed or cancelled, so the budget stays correct |
