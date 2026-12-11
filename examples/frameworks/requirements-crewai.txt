@@ -1,0 +1,5 @@
+# CrewAI needs an older openai package than the OpenAI Agents SDK, so it gets its own environment:
+#   python -m venv .venv-crewai && .venv-crewai/bin/pip install -r requirements-crewai.txt
+#   WAVLY_API_KEY=sk_test_… .venv-crewai/bin/python check.py --only CrewAI
+crewai==1.15.51
+-e ../../sdk/python

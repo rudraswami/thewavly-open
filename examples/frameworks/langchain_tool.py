@@ -7,7 +7,9 @@ from thewavly.guard import guard
 
 import shop
 
-wavly = Wavly(os.environ["WAVLY_API_KEY"], base_url=os.environ.get("WAVLY_BASE_URL", "https://thewavly.com"))
+# WAVLY_MODE=watch for a pilot: every order goes through and TheWavly only records what it would have said
+wavly = Wavly(os.environ["WAVLY_API_KEY"], base_url=os.environ.get("WAVLY_BASE_URL", "https://thewavly.com"),
+              mode=os.environ.get("WAVLY_MODE", "enforce"))
 
 
 @tool

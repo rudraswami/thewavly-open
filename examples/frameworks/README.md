@@ -37,6 +37,8 @@ Give `execute` to the framework's tool:
 | Vercel AI SDK (`ai`) | [`vercel-ai.mjs`](vercel-ai.mjs) |
 | LangChain.js and LangGraph (`@langchain/core`) | [`langchain.mjs`](langchain.mjs) |
 | OpenAI Agents SDK (`@openai/agents`) | [`openai-agents.mjs`](openai-agents.mjs) |
+| Mastra (`@mastra/core`) | [`mastra.mjs`](mastra.mjs) |
+| Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`), as an in-process MCP tool | [`claude-agent-sdk.mjs`](claude-agent-sdk.mjs) |
 
 ## Python: `thewavly.guard.guard`
 
@@ -57,23 +59,34 @@ Put `@guard` under the framework's decorator. It keeps the function's signature,
 | --- | --- |
 | LangChain and LangGraph (`langchain-core`) | [`langchain_tool.py`](langchain_tool.py) |
 | OpenAI Agents SDK (`openai-agents`) | [`openai_agents_tool.py`](openai_agents_tool.py) |
+| Pydantic AI (`pydantic-ai`) | [`pydantic_ai_tool.py`](pydantic_ai_tool.py) |
+| Google ADK (`google-adk`) | [`google_adk_tool.py`](google_adk_tool.py) |
+| CrewAI (`crewai`) | [`crewai_tool.py`](crewai_tool.py) |
 
 ## Check it yourself
 
-`check.mjs` and `check.py` call each guarded tool the way its framework does, without a model. Each one:
-1. tries the partner listing, which TheWavly stops;
-2. tries the ₹561 cart, which TheWavly holds for the user;
+`check.mjs` and `check.py` call each guarded tool the way its framework does, without a model and against your test key. Each one:
+1. tries a payee the user never named, which TheWavly stops;
+2. tries the ₹561 cart (quoted ₹475), which TheWavly holds for the user;
 3. approves on the user's behalf;
-4. makes the same call again, which places the order.
+4. makes the same call again, which places the order;
+5. runs the tool again in watch mode, where both orders go through and are recorded.
 
-They use a test key and refuse live ones.
+They approve on the user's behalf, so they refuse live keys.
 
 ```bash
 npm install && WAVLY_API_KEY=sk_test_… node check.mjs
-```
-
-```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt && WAVLY_API_KEY=sk_test_… .venv/bin/python check.py
 ```
 
-Last run on 23 November 2026, with the versions pinned in `package.json` and `requirements.txt`. All five passed.
+Pass `--only "Mastra"` (or any name from the tables) to run one. CrewAI needs an older `openai` package than the OpenAI Agents SDK, so it has its own [`requirements-crewai.txt`](requirements-crewai.txt): install it in a separate environment and run `check.py --only CrewAI`.
+
+The Claude Agent SDK, Mastra, Pydantic AI, Google ADK and CrewAI examples last ran on 11 December 2026 with the versions pinned in `package.json`, `requirements.txt` and `requirements-crewai.txt`, and passed in both modes. The others last ran on 23 November 2026.
+
+## Try it on a pilot first: watch mode
+
+Make the client in watch mode and the same guarded tool always runs: every order goes through exactly as before, and TheWavly records what it would have said, with a signed receipt and a report. In JavaScript, `new Wavly(key, { mode: "watch" })`; the Python examples read `WAVLY_MODE=watch`. Remove it when you want TheWavly to act. See the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
+
+## No code at all: the MCP server
+
+If your agent speaks the Model Context Protocol (Claude Code, Claude Desktop, Cursor and most agent frameworks can), add [TheWavly's MCP server](../../sdk/mcp) and it gets the check as a tool. That is advisory: the model is told to check. The Guard above is what makes the check impossible to skip.

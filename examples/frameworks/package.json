@@ -2,10 +2,15 @@
   "name": "wavly-framework-examples",
   "private": true,
   "type": "module",
-  "description": "TheWavly Guard around a payment tool in the Vercel AI SDK, LangChain.js and the OpenAI Agents SDK",
-  "scripts": { "check": "node check.mjs" },
+  "description": "TheWavly Guard around a payment tool in the Vercel AI SDK, LangChain.js, the OpenAI Agents SDK, Mastra and the Claude Agent SDK",
+  "scripts": {
+    "check": "node check.mjs"
+  },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.341",
     "@langchain/core": "1.5.0",
+    "@mastra/core": "1.89.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@openai/agents": "0.22.0",
     "@thewavly/guard": "file:../../sdk/guard",
     "ai": "7.0.179",

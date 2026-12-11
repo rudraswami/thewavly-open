@@ -29,6 +29,13 @@
           "isRequired": false,
           "isSecret": false,
           "format": "string"
+        },
+        {
+          "name": "WAVLY_MODE",
+          "description": "watch to run beside a live agent for a pilot: checks are recorded and nothing is blocked. The default is enforce.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
         }
       ]
     }

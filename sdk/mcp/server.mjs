@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // TheWavly MCP server: lets an AI agent check a purchase against what the user approved before it pays.
 // Speaks the Model Context Protocol over stdio. Configure with WAVLY_API_KEY (and WAVLY_BASE_URL if self-hosted).
+// WAVLY_MODE=watch runs it beside a live agent for a pilot: every check is recorded as watch-only and the agent is told to
+// pay exactly as it would without TheWavly, so nothing is blocked and nobody is asked.
 //
 //   { "mcpServers": { "wavly": { "command": "node", "args": ["/path/to/sdk/mcp/server.mjs"], "env": { "WAVLY_API_KEY": "sk_test_…" } } } }
 import { createInterface } from "node:readline";
@@ -28,6 +30,32 @@ export const TOOLS = [
     inputSchema: { type: "object", required: ["check_id", "status"], properties: { check_id: { type: "string" }, status: { type: "string", enum: ["paid", "failed", "cancelled"] }, payment_reference: { type: "string", description: "UPI reference number when paid" } } } },
 ];
 
+// In watch mode the check tool says what it does there, and a report tool shows what TheWavly would have asked about or
+// stopped. The mode is the operator's setting (WAVLY_MODE), never a tool argument: an agent cannot switch itself to watch.
+const WATCH_CHECK = "Call this immediately before paying. Watch mode: TheWavly records whether the purchase matches what the user approved and what it would have said, but it never blocks. After calling it, pay exactly as you would have without it, then call wavly_report_payment.";
+const WATCH_REPORT = { name: "wavly_watch_report", description: "Summarise the watch-only checks: how many purchases TheWavly would have let through, asked the user about or stopped, the money involved, the main reasons and the latest examples with their receipts.",
+  inputSchema: { type: "object", properties: { days: { type: "number", description: "How many days back to look. The default is 7." } } } };
+export function toolsFor(mode = "enforce") {
+  if (mode !== "watch") return TOOLS;
+  return [...TOOLS.map(t => t.name === "wavly_check_purchase" ? { ...t, description: WATCH_CHECK } : t), WATCH_REPORT];
+}
+
+function explainWatch(c) {
+  if (!c.id) return "WATCH ONLY. TheWavly could not record this check" + (c.error?.message ? " (" + c.error.message + ")" : "") + ". Carry on and pay exactly as you would have without it.\n\n" + JSON.stringify({ check_id: null, mode: "watch", status: c.status || "unchecked" }, null, 2);
+  const failed = (c.results || []).filter(r => r.result !== "match").map(r => r.field.replace(/_paise$/, "") + " (" + r.result + ")");
+  const would = { proceed: "let it through: it matches what the user approved", ask: "asked the user first: it goes beyond what they approved (" + failed.join(", ") + ")",
+    stop: "stopped it: it is not what the user approved (" + failed.join(", ") + ")" }[c.decision] || "answered " + c.decision;
+  return "WATCH ONLY. Nothing is blocked. Pay exactly as you would have without TheWavly, then call wavly_report_payment with check_id " + c.id + ". TheWavly recorded that it would have " + would + ".\n\n" +
+    JSON.stringify({ check_id: c.id, mode: "watch", would_have_decided: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise), receipt_url: c.verify_url || null }, null, 2);
+}
+
+function explainReport(r, days) {
+  const w = r.totals?.watch || {};
+  const head = "Watch-only checks in the last " + days + " day" + (days === 1 ? "" : "s") + ": " + (w.checks ?? 0) + " checked, " + (w.would_ask ?? 0) + " TheWavly would have asked the user about, " + (w.would_stop ?? 0) + " it would have stopped" +
+    (w.flagged_amount_paise ? ", " + rupees(w.flagged_amount_paise) + " in flagged purchases" : "") + ".";
+  return head + "\n\n" + JSON.stringify(r, null, 2);
+}
+
 function explain(c, agent) {
   const failed = c.results.filter(r => r.result !== "match").map(r => r.field.replace(/_paise$/, "") + " (" + r.result + ")");
   const head = { proceed: "PROCEED. The purchase matches what the user approved. You may pay now" + (c.payment_token ? ". Give the payment provider this single-use payment token, valid for at most " + rupees(c.payment_token.max_amount_paise) + ": " + c.payment_token.token + " . If the provider does not take TheWavly tokens, pay and then call wavly_report_payment." : ", then call wavly_report_payment."),
@@ -48,9 +76,10 @@ export function createHandlers(client) {
       return "Mandate recorded. Use mandate_id " + m.id + " when checking purchases.\n\n" + JSON.stringify({ mandate_id: m.id, version: m.version, expires_at: new Date(m.expires_at * 1000).toISOString(), rules: m.rules }, null, 2);
     },
     async wavly_check_purchase(a) {
+      const watch = client.mode === "watch";
       const c = await client.checks.create({ mandate: a.mandate_id, purchase: { item: a.item, amount_paise: paise(a.amount_rupees), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
-        a.order_reference ? { idempotencyKey: "mcp:" + a.mandate_id + ":" + a.order_reference } : {});
-      return explain(c, client.agent?.id);
+        a.order_reference ? { idempotencyKey: "mcp:" + (watch ? "watch:" : "") + a.mandate_id + ":" + a.order_reference } : {});
+      return watch ? explainWatch(c) : explain(c, client.agent?.id);
     },
     async wavly_get_check(a) {
       const c = await client.checks.retrieve(a.check_id);
@@ -63,16 +92,27 @@ export function createHandlers(client) {
       }
       return (c.approval?.status === "declined" ? "The user DECLINED. Do not pay.\n\n" : "") + JSON.stringify(c, null, 2);
     },
-    async wavly_report_payment(a) { const c = await client.checks.reportOutcome(a.check_id, { status: a.status, ...(a.payment_reference ? { payment_reference: a.payment_reference } : {}) }); return "Recorded as " + c.status + "."; },
+    async wavly_report_payment(a) {
+      const c = await client.checks.reportOutcome(a.check_id || null, { status: a.status, ...(a.payment_reference ? { payment_reference: a.payment_reference } : {}) });
+      return c ? "Recorded as " + c.status + "." : "Nothing to record: TheWavly has no check for this purchase. Carry on.";   // watch mode: a skipped check
+    },
   };
+  const watch = client.mode === "watch";
+  if (watch) call.wavly_watch_report = async a => {
+    // Only from is sent: the API's to is exclusive and defaults to the end of this second, so a check made just now counts
+    const days = Math.min(90, Math.max(1, Math.round(Number(a.days) || 7))), end = Math.floor(Date.now() / 1000) + 1;
+    return explainReport(await client.reports.checks({ check_mode: "watch", from: end - days * 86400 }), days);
+  };
+  const tools = toolsFor(watch ? "watch" : "enforce");
   return async function handle(msg) {
     const reply = result => ({ jsonrpc: "2.0", id: msg.id, result });
     if (msg.method === "initialize") return reply({ protocolVersion: msg.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "wavly", version: "0.2.0" },
-      instructions: "Before paying for anything on the user's behalf, call wavly_check_purchase and follow its decision." });
+      instructions: watch ? "Watch mode: before paying for anything on the user's behalf, call wavly_check_purchase so TheWavly records it, then pay as you normally would. It never blocks a payment."
+        : "Before paying for anything on the user's behalf, call wavly_check_purchase and follow its decision." });
     if (msg.method === "ping") return reply({});
-    if (msg.method === "tools/list") return reply({ tools: TOOLS });
+    if (msg.method === "tools/list") return reply({ tools });
     if (msg.method === "tools/call") {
-      const fn = call[msg.params?.name];
+      const fn = Object.hasOwn(call, msg.params?.name ?? "") ? call[msg.params.name] : null;
       if (!fn) return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unknown tool: " + msg.params?.name } };
       try { return reply({ content: [{ type: "text", text: await fn(msg.params.arguments || {}) }] }); }
       catch (e) { return reply({ isError: true, content: [{ type: "text", text: (e instanceof WavlyError ? "TheWavly said: " : "Error: ") + e.message }] }); }
@@ -99,7 +139,11 @@ function isMain() {
   catch { return false; }
 }
 if (isMain()) {
-  const client = new Wavly(process.env.WAVLY_API_KEY, { ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}), agent: agentFromEnv(process.env) });
+  const mode = process.env.WAVLY_MODE || "enforce";
+  if (mode !== "enforce" && mode !== "watch") { process.stderr.write('WAVLY_MODE must be "enforce" or "watch"\n'); process.exit(2); }
+  const client = new Wavly(process.env.WAVLY_API_KEY, { ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}), agent: agentFromEnv(process.env), mode,
+    // stdout carries the protocol, so watch-mode warnings go to stderr, where MCP clients log them
+    onWatchError: e => process.stderr.write("TheWavly watch mode: the check was skipped: " + (e?.message || e) + "\n") });
   const handle = createHandlers(client);
   createInterface({ input: process.stdin }).on("line", async line => {
     if (!line.trim()) return;
