@@ -13,7 +13,7 @@
       "registryType": "mcpb",
       "identifier": "https://github.com/rudraswami/thewavly-open/releases/download/mcpb-0.2.0/thewavly-mcp-0.2.0.mcpb",
       "version": "0.2.0",
-      "fileSha256": "e8b4fd0808d0a0d64998dba29e647d2c3e79cca4b733053607b5be6474abcffe",
+      "fileSha256": "63bc639b2ae7fdde421377a18015cfe14da0e88955f4993da1e57a2ec0d1b5f7",
       "transport": {
         "type": "stdio"
       },

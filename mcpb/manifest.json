@@ -7,6 +7,7 @@
   "long_description": "TheWavly checks each purchase an AI agent tries to make against what the person approved: which items, the most per purchase, the total budget and the UPI payees allowed. Before paying, the agent calls wavly_check_purchase and gets proceed, ask or stop, with a signed receipt anyone can verify. Set WAVLY_MODE to watch to run beside a live agent without blocking anything. Works with UPI and cards. A free test key is at https://thewavly.com/app.",
   "author": {
     "name": "TheWavly",
+    "email": "rudraswami@thewavly.com",
     "url": "https://thewavly.com"
   },
   "repository": {
