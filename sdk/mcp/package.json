@@ -30,9 +30,15 @@
     "url": "git+https://github.com/rudraswami/thewavly-open.git",
     "directory": "sdk/mcp"
   },
+  "author": {
+    "name": "TheWavly",
+    "email": "rudraswami@thewavly.com",
+    "url": "https://thewavly.com"
+  },
   "homepage": "https://thewavly.com",
   "bugs": {
-    "url": "https://github.com/rudraswami/thewavly-open/issues"
+    "url": "https://github.com/rudraswami/thewavly-open/issues",
+    "email": "rudraswami@thewavly.com"
   },
   "publishConfig": {
     "access": "public"
