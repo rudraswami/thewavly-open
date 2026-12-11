@@ -134,7 +134,7 @@ export function evaluateRules(rules, p, usage = { spent_paise: 0, held_paise: 0,
 }
 export const decide = results => results.some(r => r.result === "stop") ? "stop" : results.some(r => r.result === "ask") ? "ask" : "proceed";
 
-const NOTICE = "Sandbox: checked on this machine with no account. Nothing is recorded or signed. Use a test key for receipts and approval links.";
+const NOTICE = "Sandbox: checked on this machine with no account. Nothing is recorded or signed. Get a free test key for signed receipts, approval links and the dashboard: https://thewavly.com/app?signup";
 
 /** A client with the SDK's shape that keeps mandates and checks in memory. */
 export function createSandbox({ mode = "enforce", clock = () => Math.floor(Date.now() / 1000) } = {}) {

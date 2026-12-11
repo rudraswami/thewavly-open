@@ -63,7 +63,9 @@ function explainReport(r, days) {
   return head + "\n\n" + JSON.stringify(r, null, 2);
 }
 
-const SANDBOX_NOTE = "SANDBOX: checked on this machine with no TheWavly account. Nothing is recorded or signed, and there is no approval link. Set WAVLY_API_KEY to a free test key from https://thewavly.com/app for signed receipts and approvals.";
+// Practice only, by design: no signed receipt, approval link, dashboard or audit history. Those come with a free key.
+// The sandbox sends nothing anywhere (no telemetry); this line is the only way it points to signing up.
+const SANDBOX_NOTE = "SANDBOX: a practice check on this machine. Nothing is recorded or signed, and there is no approval link, dashboard or audit history.\nGet a free test key for signed receipts, approvals and the dashboard: https://thewavly.com/app?signup (then set WAVLY_API_KEY). Want a pilot? rudraswami@thewavly.com";
 function explainSandbox(c) {
   const failed = c.results.filter(r => r.result !== "match").map(r => r.field.replace(/_paise$/, "") + " (" + r.result + ")");
   const head = c.mode === "watch"
@@ -117,7 +119,7 @@ export function createHandlers(client) {
     },
     async wavly_report_payment(a) {
       const c = await client.checks.reportOutcome(a.check_id || null, { status: a.status, ...(a.payment_reference ? { payment_reference: a.payment_reference } : {}) });
-      return c ? "Recorded as " + c.status + "." : "Nothing to record: TheWavly has no check for this purchase. Carry on.";   // watch mode: a skipped check
+      return c ? (c.sandbox ? "Noted as " + c.status + " for this sandbox session only; nothing is kept after it ends.\n\n" + SANDBOX_NOTE : "Recorded as " + c.status + ".") : "Nothing to record: TheWavly has no check for this purchase. Carry on.";   // watch mode: a skipped check
     },
   };
   const watch = client.mode === "watch";

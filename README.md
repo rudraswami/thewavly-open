@@ -14,7 +14,7 @@ This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for Ja
 
 The MCP server runs straight from this repository with `npx`. You need Node 20 or newer and git.
 
-**Try it first, with no account.** Without a key the server runs as a sandbox: the same mandate rules, checked on your machine. Nothing is recorded or signed and there are no approval links, so it is practice, not protection.
+**Try it first, with no account.** Without a key the server runs as a sandbox: the same mandate rules, checked on your machine. Nothing is recorded or signed, there are no approval links and nothing is sent anywhere, so it is practice, not protection.
 
 ```bash
 claude mcp add --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
@@ -22,7 +22,9 @@ claude mcp add --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
 
 Then ask Claude: *"I approve a refundable hotel in Goa under ₹6,000 a night. Check a ₹5,400 non-refundable room, then a ₹6,500 refundable one."* The first is stopped and the second needs the user's yes.
 
-**For real checks,** add a free test key from [thewavly.com/app](https://thewavly.com/app?signup). Test mode never moves money, and you get signed receipts, approval links and the dashboard.
+**For real checks,** add a free test key from [thewavly.com/app](https://thewavly.com/app?signup). Test mode never moves money, and you get what a team needs before production: signed receipts, approval links, the dashboard and an audit history of every check.
+
+**Want a pilot for your team?** Talk to the founder at [rudraswami@thewavly.com](mailto:rudraswami@thewavly.com).
 
 Claude Code:
 

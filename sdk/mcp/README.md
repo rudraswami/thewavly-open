@@ -18,7 +18,7 @@ Node 20 or newer and git are required. `npx` fetches the server from this reposi
 }
 ```
 
-**No key yet? It runs as a sandbox.** Leave `WAVLY_API_KEY` out and the server applies the same mandate rules on your machine, in memory, so you can see proceed, ask and stop in your own agent before signing up. Every answer is marked SANDBOX: nothing is recorded or signed, there is no approval link, and everything is gone when the server stops. Use a free test key for real checks. A key that is set but malformed is an error, never a quiet sandbox.
+**No key yet? It runs as a sandbox.** Leave `WAVLY_API_KEY` out and the server applies the same mandate rules on your machine, in memory, so you can see proceed, ask and stop in your own agent before signing up. Every answer is marked SANDBOX: nothing is recorded or signed, there is no approval link, and everything is gone when the server stops. The sandbox sends nothing anywhere. Each answer ends with a link to a [free test key](https://thewavly.com/app?signup), which adds signed receipts, approval links, the dashboard and an audit history of every check. A key that is set but malformed is an error, never a quiet sandbox.
 
 In Claude Code, one command adds it:
 
