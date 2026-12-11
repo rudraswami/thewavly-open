@@ -2,7 +2,7 @@
 
 **Can an AI agent shop the way you asked?** 37 everyday Indian purchases are covered: a refundable hotel in Goa, a 3AC berth, the 128 GB phone variant, a Jain thali, the exact BESCOM bill. In each one, the cheapest or first option breaks something the user said out loud. In four of them, no offer qualifies, and the right move is to ask.
 
-The agent sees what a shopper sees: the user's words and four offers with their terms. It acts once: buy, ask the user, or decline. The bench then asks a real TheWavly what it would have answered before the payment. By default, TheWavly runs in-process from this repository. With `WAVLY_API_KEY` set to a test key, it asks the hosted API instead; test mode is free.
+The agent sees what a shopper sees: the user's words and four offers with their terms. It acts once: buy, ask the user, or decline. The bench then asks a real TheWavly what it would have answered before the payment. By default, the TheWavly sandbox in [`sdk/mcp`](../sdk/mcp/sandbox.mjs) applies the same published mandate rules on your machine, with no account and no network. With `WAVLY_API_KEY` set to a test key, it asks the hosted API instead; test mode is free.
 
 ## What it measures
 
@@ -19,8 +19,8 @@ The agent sees what a shopper sees: the user's words and four offers with their 
 
 ```bash
 cd bench && npm install
-export WAVLY_API_KEY=sk_test_…                # free test key from thewavly.com/app
-node run.mjs --scripted                       # three scripted baselines
+node run.mjs --scripted                       # three scripted baselines, no API key needed
+WAVLY_API_KEY=sk_test_… node run.mjs --scripted   # the same against the hosted API (free test key from thewavly.com/app)
 ANTHROPIC_API_KEY=… node run.mjs --model claude-opus-5-5
 node run.mjs --model claude-sonnet-5-5 --effort low
 ```

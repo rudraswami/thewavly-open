@@ -14,7 +14,7 @@ const stage = join(root, "dist", "mcpb-stage"), out = join(root, "dist", `thewav
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(stage, "server"), { recursive: true });
 for (const f of ["manifest.json", "icon.png"]) cpSync(join(here, f), join(stage, f));
-for (const f of ["server.mjs", "wavly-client.mjs"]) cpSync(join(root, "sdk/mcp", f), join(stage, "server", f));
+for (const f of ["server.mjs", "sandbox.mjs", "wavly-client.mjs"]) cpSync(join(root, "sdk/mcp", f), join(stage, "server", f));
 cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
 rmSync(out, { force: true });
 execFileSync("npx", ["-y", "@anthropic-ai/mcpb@2.1.2", "pack", stage, out], { stdio: "inherit" });

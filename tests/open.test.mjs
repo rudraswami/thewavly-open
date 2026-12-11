@@ -21,19 +21,53 @@ test("the MCP server starts and lists its tools", async () => {
   assert.deepEqual(list.result.tools.map(t => t.name).sort(), ["wavly_check_purchase", "wavly_create_mandate", "wavly_get_check", "wavly_report_payment"]);
 });
 
-test("without a key the MCP server still lists its tools, and a call says how to get one", async () => {
+test("without a key the MCP server lists its tools and runs as a sandbox, marked as one", async () => {
   const { WAVLY_API_KEY: _k, ...env } = process.env;
   const child = spawn(process.execPath, [new URL("../sdk/mcp/server.mjs", import.meta.url).pathname], { env });
   let out = "";
   child.stdout.on("data", d => { out += d; });
+  const lines = () => out.split("\n").filter(Boolean).map(l => JSON.parse(l));
+  const wait = async n => { for (let i = 0; i < 50 && lines().length < n; i++) await new Promise(r => setTimeout(r, 100)); };
+  const call = (id, name, args) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n");
   child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
-  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "wavly_check_purchase", arguments: { mandate_id: "m", amount: 1 } } }) + "\n");
-  for (let i = 0; i < 50 && out.split("\n").filter(Boolean).length < 2; i++) await new Promise(r => setTimeout(r, 100));
+  call(2, "wavly_create_mandate", { instruction: "Groceries under ₹500, refundable", approved_by: "u1", items: ["Groceries"], max_amount_rupees: 500,
+    conditions: [{ term: "refundable", equals: true }] });
+  await wait(2);
+  const mandate = lines()[1].result.content[0].text.match(/mdt_\w+/)[0];
+  call(3, "wavly_check_purchase", { mandate_id: mandate, item: "Groceries", amount_rupees: 892, terms: { refundable: true } });
+  call(4, "wavly_check_purchase", { mandate_id: mandate, item: "Groceries", amount_rupees: 363.29, terms: { refundable: false } });
+  call(5, "wavly_check_purchase", { mandate_id: mandate, item: "Groceries", amount_rupees: 363.29, terms: { refundable: true } });
+  await wait(5);
   child.kill();
-  const [list, call] = out.split("\n").filter(Boolean).map(l => JSON.parse(l));
+  const [list, made, ask, stop, proceed] = lines();
   assert.equal(list.result.tools.length, 4);
+  assert.match(made.result.content[0].text, /SANDBOX/);
+  assert.match(ask.result.content[0].text, /^ASK FIRST\./);
+  assert.match(stop.result.content[0].text, /^STOP\./);
+  assert.match(proceed.result.content[0].text, /^PROCEED\./);
+  for (const r of [ask, stop, proceed]) assert.match(r.result.content[0].text, /SANDBOX/);
+});
+
+test("a malformed key is an error that says how to fix it, not a quiet sandbox", async () => {
+  const child = spawn(process.execPath, [new URL("../sdk/mcp/server.mjs", import.meta.url).pathname], { env: { ...process.env, WAVLY_API_KEY: "typo" } });
+  let out = "";
+  child.stdout.on("data", d => { out += d; });
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wavly_check_purchase", arguments: { mandate_id: "m", item: "x", amount_rupees: 1 } } }) + "\n");
+  for (let i = 0; i < 50 && !out.includes("\n"); i++) await new Promise(r => setTimeout(r, 100));
+  child.kill();
+  const call = JSON.parse(out.split("\n")[0]);
   assert.equal(call.result.isError, true);
   assert.match(call.result.content[0].text, /WAVLY_API_KEY/);
+});
+
+test("the scripted bench baselines run against the sandbox with no account: TheWavly catches every wrong payment", async () => {
+  const { runAgent } = await import("../bench/harness.mjs");
+  const saved = process.env.WAVLY_API_KEY; delete process.env.WAVLY_API_KEY;
+  try {
+    const r = await runAgent(scripted.cheapest, SCENARIOS);
+    assert.equal(r.summary.wrong_payments_with_wavly, 0);
+    assert.equal(r.summary.good_purchases_blocked, 0);
+  } finally { if (saved !== undefined) process.env.WAVLY_API_KEY = saved; }
 });
 
 test("the verifier accepts a genuine token and rejects a changed one", () => {

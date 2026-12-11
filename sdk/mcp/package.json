@@ -45,6 +45,7 @@
   },
   "files": [
     "server.mjs",
+    "sandbox.mjs",
     "wavly-client.mjs",
     "README.md",
     "LICENSE"
