@@ -1,0 +1,96 @@
+{
+  "manifest_version": "0.3",
+  "name": "thewavly",
+  "display_name": "TheWavly",
+  "version": "0.2.0",
+  "description": "Check an AI agent's purchase against what the user approved, before it pays: proceed, ask or stop, with a signed receipt.",
+  "long_description": "TheWavly checks each purchase an AI agent tries to make against what the person approved: which items, the most per purchase, the total budget and the UPI payees allowed. Before paying, the agent calls wavly_check_purchase and gets proceed, ask or stop, with a signed receipt anyone can verify. Set WAVLY_MODE to watch to run beside a live agent without blocking anything. Works with UPI and cards. A free test key is at https://thewavly.com/app.",
+  "author": {
+    "name": "TheWavly",
+    "email": "rudraswami@thewavly.com",
+    "url": "https://thewavly.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rudraswami/thewavly-open"
+  },
+  "homepage": "https://thewavly.com",
+  "documentation": "https://thewavly.com/docs/guides/agent-frameworks",
+  "support": "https://github.com/rudraswami/thewavly-open/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/server.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/server.mjs"
+      ],
+      "env": {
+        "WAVLY_API_KEY": "${user_config.api_key}",
+        "WAVLY_MODE": "${user_config.mode}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "wavly_create_mandate",
+      "description": "Record what the user approved before shopping for them: items, the most per purchase, a total budget and the UPI payees allowed."
+    },
+    {
+      "name": "wavly_check_purchase",
+      "description": "Call immediately before paying. Compares the purchase with what the user approved and answers proceed, ask or stop."
+    },
+    {
+      "name": "wavly_get_check",
+      "description": "Look up a check, for example to see whether the user has approved an ask."
+    },
+    {
+      "name": "wavly_report_payment",
+      "description": "After paying or giving up, record what happened so the user's budget stays correct."
+    },
+    {
+      "name": "wavly_watch_report",
+      "description": "In watch mode, summarise what TheWavly would have let through, asked about or stopped, with the reasons and receipts."
+    }
+  ],
+  "user_config": {
+    "api_key": {
+      "type": "string",
+      "title": "TheWavly secret key",
+      "description": "Starts with sk_test_ or sk_live_. A free test key is at https://thewavly.com/app (Developers, API keys).",
+      "sensitive": true,
+      "required": true
+    },
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "enforce (default) blocks purchases that don't match; watch records checks and blocks nothing.",
+      "default": "enforce",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  },
+  "keywords": [
+    "payments",
+    "ai-agents",
+    "agent-payments",
+    "agentic-commerce",
+    "upi",
+    "guardrails",
+    "mandate"
+  ],
+  "license": "Apache-2.0",
+  "privacy_policies": [
+    "https://thewavly.com/privacy"
+  ]
+}

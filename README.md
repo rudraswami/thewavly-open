@@ -34,6 +34,8 @@ Claude Desktop, Cursor and other clients that read an `mcpServers` block:
 }
 ```
 
+In Claude Desktop you can also install it in one click: download `thewavly-mcp-0.2.0.mcpb` from [Releases](https://github.com/rudraswami/thewavly-open/releases), open it, and paste your key when asked.
+
 Then ask your agent to buy something. It records what the user approved with `wavly_create_mandate`, calls `wavly_check_purchase` right before paying, and follows the answer. Set `WAVLY_MODE=watch` to run beside a live agent for a pilot: nothing is blocked, and `wavly_watch_report` shows what TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
 
 ## Make the check impossible to skip
