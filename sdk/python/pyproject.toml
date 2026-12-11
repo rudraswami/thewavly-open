@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+authors = [{ name = "TheWavly", email = "rudraswami@thewavly.com" }]
 keywords = ["ai-agents","agentic-payments","agent-payments","payments","upi","mandate","ap2","mcp","fraud-prevention","india"]
 dependencies = []
 classifiers = [
