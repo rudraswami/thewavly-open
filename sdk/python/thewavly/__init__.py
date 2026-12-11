@@ -45,7 +45,7 @@ import logging
 
 __all__ = ["Wavly", "WavlyError", "DEFAULT_BASE_URL", "canonical", "sign_check", "key_proof", "key_id", "__version__"]
 _log = logging.getLogger("thewavly")
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 DEFAULT_BASE_URL = "https://thewavly.com"
 JSON = Dict[str, Any]
 

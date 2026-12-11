@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Check an AI agent's purchase against what the user approved, before it pays.",
   "type": "module",
   "main": "index.mjs",

@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "thewavly",
   "display_name": "TheWavly",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Check an AI agent's purchase against what the user approved, before it pays: proceed, ask or stop, with a signed receipt.",
   "long_description": "TheWavly checks each purchase an AI agent tries to make against what the person approved: which items, the most per purchase, the total budget and the UPI payees allowed. Before paying, the agent calls wavly_check_purchase and gets proceed, ask or stop, with a signed receipt anyone can verify. Set WAVLY_MODE to watch to run beside a live agent without blocking anything. Works with UPI and cards. A free test key is at https://thewavly.com/app.",
   "author": {
@@ -58,9 +58,10 @@
     "api_key": {
       "type": "string",
       "title": "TheWavly secret key",
-      "description": "Starts with sk_test_ or sk_live_. A free test key is at https://thewavly.com/app (Developers, API keys).",
+      "description": "Optional. Leave empty to practise in a sandbox on this computer (nothing recorded or signed). For real checks, paste a key that starts with sk_test_ or sk_live_; a free test key is at https://thewavly.com/app?signup.",
       "sensitive": true,
-      "required": true
+      "required": false,
+      "default": ""
     },
     "mode": {
       "type": "string",
