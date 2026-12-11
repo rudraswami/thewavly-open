@@ -33,7 +33,7 @@ jobs:
               return json.loads(Path(path).read_text())
           version = os.environ['GITHUB_REF_NAME'].removeprefix('v')
           repo = os.environ['GITHUB_REPOSITORY']
-          for directory, name in [('js', 'sdk'), ('mcp', 'mcp'), ('verify', 'verify')]:
+          for directory, name in [('js', 'sdk'), ('mcp', 'mcp'), ('verify', 'verify'), ('guard', 'guard'), ('merchant', 'merchant')]:
               pkg = manifest(f'sdk/{directory}/package.json')
               assert pkg['name'] == '@thewavly/' + name and pkg['version'] == version
               assert not pkg.get('private') and pkg['publishConfig']['access'] == 'public'
@@ -77,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        directory: [js, mcp, verify]
+        directory: [js, mcp, verify, guard, merchant]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -86,6 +86,10 @@ jobs:
         with:
           node-version: '22'
           registry-url: https://registry.npmjs.org
+      # npm 11.5.1 or newer publishes through trusted publishing (OIDC) once it is set up for the package on npmjs.com.
+      # Until then it uses NPM_TOKEN. npm plans to stop direct publishing with bypass-2FA tokens (target January 2027).
+      - name: Use an npm that supports trusted publishing
+        run: npm install --global npm@11.21.3
       - name: Publish npm package
         working-directory: sdk/${{ matrix.directory }}
         run: npm publish --provenance --access public --ignore-scripts

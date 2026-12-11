@@ -14,12 +14,29 @@
     "node": ">=20"
   },
   "license": "Apache-2.0",
+  "keywords": [
+    "mcp-proxy",
+    "guardrails",
+    "ai-agents",
+    "agentic-payments",
+    "agent-payments",
+    "payments",
+    "upi",
+    "mandate",
+    "ap2",
+    "mcp",
+    "fraud-prevention",
+    "india"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rudraswami/thewavly-open.git",
     "directory": "sdk/guard"
   },
   "homepage": "https://thewavly.com",
+  "bugs": {
+    "url": "https://github.com/rudraswami/thewavly-open/issues"
+  },
   "publishConfig": {
     "access": "public"
   },
@@ -27,6 +44,7 @@
     "guard.mjs",
     "cli.mjs",
     "wavly-client.mjs",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ]
 }
