@@ -28,6 +28,11 @@ What happens on each call:
 When the function is not called, the guarded function returns ``{"ordered": False, "decision": ..., "message": ...}``
 with ``check_id`` and ``approval_url`` where there are any. The mandate comes from your code, never from the agent's
 arguments. Anything the Guard cannot read or check fails closed: nothing is ordered.
+
+Watch mode, for a pilot beside a live agent: ``@guard(wavly, mode="watch", ...)`` (or a client made with
+``Wavly(key, mode="watch")``). The function always runs and its result and errors are returned unchanged; each order is
+recorded as a watch-only check, so the report shows what TheWavly would have asked about or stopped. If the order cannot
+be read or TheWavly cannot be reached, the function still runs (fail open) and the check is skipped.
 """
 from __future__ import annotations
 
@@ -37,6 +42,7 @@ import functools
 import hashlib
 import inspect
 import json
+import logging
 import re
 import time
 from typing import Any, Callable, Dict, Optional
@@ -107,6 +113,20 @@ class _Gate:
         except Exception as e:  # fail closed: no answer from TheWavly means no order
             return None, _refusal("TheWavly could not check this order (%s), so it was not placed. Try again shortly." % str(e)[:120], "error")
 
+    def watch(self, purchase: Optional[JSON]) -> Optional[JSON]:
+        """Watch mode: record a watch-only check and return it, or None. Never raises."""
+        try:
+            if purchase is None:
+                raise ValueError("could not read the item and amount of this order")
+            body: JSON = {"mandate": self.mandate, "purchase": purchase, "mode": "watch"}
+            if self.agent:
+                body["agent"] = self.agent
+            c = self.wavly.checks.create(body)
+            return c if isinstance(c, dict) and c.get("id") else None
+        except Exception as e:
+            _watch_error(self.wavly, e)
+            return None
+
     def report(self, check: JSON, ok: bool, reference: Any = None) -> None:
         try:
             if ok:
@@ -116,6 +136,16 @@ class _Gate:
                 self.wavly.checks.report_outcome(check["id"], {"status": "failed"})
         except Exception:
             pass
+
+
+def _watch_error(wavly: Any, e: Exception) -> None:
+    try:
+        if getattr(wavly, "mode", None) == "watch" and callable(getattr(wavly, "_watch_error", None)):
+            wavly._watch_error(e)
+        else:
+            logging.getLogger("thewavly").warning("TheWavly watch mode: the check was skipped: %s", e)
+    except Exception:
+        pass
 
 
 _current: "contextvars.ContextVar[Optional[JSON]]" = contextvars.ContextVar("wavly_guard_current", default=None)
@@ -159,7 +189,7 @@ def _with_receipt(result: Any, check: JSON) -> Any:
 
 
 def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: Optional[Callable[..., Any]] = None,
-          agent: Optional[str] = None, name: Optional[str] = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+          agent: Optional[str] = None, name: Optional[str] = None, mode: Optional[str] = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """A decorator that holds a payment or order function until TheWavly answers. Works on sync and async functions.
 
     ``purchase(*args, **kwargs)`` receives the function's own arguments and returns the purchase to check: ``item`` and
@@ -172,6 +202,9 @@ def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: 
         raise ValueError("TheWavly Guard needs the mandate id (mdt_…) from your configuration, never from the agent")
     if not callable(purchase):
         raise ValueError("TheWavly Guard needs purchase(*args, **kwargs), returning the purchase to check")
+    if mode not in (None, "enforce", "watch"):
+        raise ValueError('TheWavly Guard mode must be "enforce" or "watch"')
+    watch = (mode or getattr(wavly, "mode", "enforce")) == "watch"
 
     def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
         gate = _Gate(wavly, mandate, agent, name or getattr(fn, "__name__", "payment"))
@@ -190,6 +223,51 @@ def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: 
                 return reference(result, *args, **kwargs) if reference else None
             except Exception:
                 return None
+
+        def watch_spec(raw: Any) -> Optional[JSON]:
+            return None if isinstance(raw, dict) and raw.get("ordered") is False else _normalise(raw)
+
+        if watch and inspect.iscoroutinefunction(fn):
+            @functools.wraps(fn)
+            async def watched_async(*args: Any, **kwargs: Any) -> Any:
+                raw = read(args, kwargs)
+                if inspect.isawaitable(raw):
+                    try:
+                        raw = await raw
+                    except Exception:
+                        raw = None
+                check = await asyncio.to_thread(gate.watch, watch_spec(raw))
+                if not check:
+                    return await fn(*args, **kwargs)
+                token = _current.set({"check": check, "headers": None})
+                try:
+                    result = await fn(*args, **kwargs)
+                except BaseException:
+                    _current.reset(token)
+                    await asyncio.to_thread(gate.report, check, False)
+                    raise
+                _current.reset(token)
+                await asyncio.to_thread(gate.report, check, True, ref(result, args, kwargs))
+                return result
+            return watched_async
+
+        if watch:
+            @functools.wraps(fn)
+            def watched(*args: Any, **kwargs: Any) -> Any:
+                check = gate.watch(watch_spec(read(args, kwargs)))
+                if not check:
+                    return fn(*args, **kwargs)
+                token = _current.set({"check": check, "headers": None})
+                try:
+                    result = fn(*args, **kwargs)
+                except BaseException:
+                    gate.report(check, False)
+                    raise
+                finally:
+                    _current.reset(token)
+                gate.report(check, True, ref(result, args, kwargs))
+                return result
+            return watched
 
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)

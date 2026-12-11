@@ -56,6 +56,51 @@ class Offline(unittest.TestCase):
         self.assertEqual(orders, [])
 
 
+    def test_watch_mode_fails_open(self):
+        class Down:
+            mode = "watch"
+            errors = []
+
+            def _watch_error(self, e):
+                self.errors.append(str(e))
+
+            class checks:
+                @staticmethod
+                def create(body):
+                    raise ConnectionError("network down")
+        orders = []
+        down = Down()
+
+        @guard(down, mandate="mdt_x", purchase=from_cart)
+        def place_order(cart_id: str):
+            orders.append(cart_id)
+            return "ok " + cart_id
+        self.assertEqual(place_order("c1"), "ok c1")
+        self.assertEqual(place_order("nope"), "ok nope", "an unreadable order still goes through in watch mode")
+        self.assertEqual(orders, ["c1", "nope"])
+        self.assertEqual(len(down.errors), 2)
+
+        @guard(down, mandate="mdt_x", purchase=from_cart, mode="watch")
+        async def pay(cart_id: str) -> str:
+            return "paid " + cart_id
+        self.assertEqual(asyncio.run(pay("c2")), "paid c2")
+        with self.assertRaises(ValueError):
+            guard(down, mandate="mdt_x", purchase=from_cart, mode="shadow")
+
+    def test_client_watch_mode_never_raises(self):
+        seen = []
+        wavly = Wavly("sk_test_x", base_url="http://127.0.0.1:9", mode="watch", on_watch_error=seen.append)
+        self.assertEqual((wavly.timeout, wavly.max_retries), (3.0, 1))
+        c = wavly.checks.create({"mandate": "mdt_x", "purchase": {"item": "x", "amount_paise": 100}})
+        self.assertEqual((c["mode"], c["status"], c["id"]), ("watch", "unchecked", None))
+        self.assertIsNone(wavly.checks.report_outcome(None, {"status": "paid"}))
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(Wavly.allows_payment(c))
+        self.assertFalse(Wavly.allows_payment({"mode": "enforce", "status": "blocked"}))
+        with self.assertRaises(ValueError):
+            Wavly("sk_test_x", mode="shadow")
+
+
 @unittest.skipUnless(BASE and KEY, "set WAVLY_TEST_BASE_URL and WAVLY_TEST_KEY to run against a live TheWavly instance")
 class Live(unittest.TestCase):
     def setUp(self):
@@ -142,6 +187,29 @@ class Live(unittest.TestCase):
         async def place_async(cart_id: str) -> str:
             return checkout_headers()["Wavly-Agent"]
         self.assertTrue(asyncio.run(place_async("c1")).startswith(handle))
+
+    def test_watch_mode_records_and_never_blocks(self):
+        watcher = Wavly(KEY, base_url=BASE, mode="watch")
+        orders = []
+
+        @guard(watcher, mandate=self.mandate(500), purchase=from_cart, reference=lambda o, *a, **k: o["id"])
+        def place_order(cart_id: str) -> dict:
+            orders.append(cart_id)
+            return {"id": "ord_w%d" % len(orders)}
+        a = place_order("c1")   # over ₹500: would ask
+        b = place_order("c2")   # another payee: would stop
+        self.assertEqual(orders, ["c1", "c2"])
+        self.assertNotIn("wavly", a, "the result is returned unchanged in watch mode")
+        listed = self.wavly.checks.list(check_mode="watch", limit=10)["data"]
+        mine = {c["payment_reference"]: c for c in listed if c.get("payment_reference") in ("ord_w1", "ord_w2")}
+        self.assertEqual(mine["ord_w1"]["decision"], "ask")
+        self.assertEqual(mine["ord_w2"]["decision"], "stop")
+        self.assertEqual({c["mode"] for c in mine.values()}, {"watch"})
+        self.assertEqual({c["status"] for c in mine.values()}, {"paid"})
+        self.assertIsNone(mine["ord_w1"].get("approval"))
+        report = watcher.reports.checks(check_mode="watch")
+        self.assertGreaterEqual(report["totals"]["watch"]["would_ask"], 1)
+        self.assertGreaterEqual(report["totals"]["watch"]["would_stop"], 1)
 
 
 if __name__ == "__main__":

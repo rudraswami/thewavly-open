@@ -94,6 +94,10 @@ const execute = guardFunction(({ cart_id }) => shop.placeOrder(cart_id), {
 
 The Python SDK has the same Guard as a decorator, `thewavly.guard.guard`. `examples/frameworks` has working tools for the Vercel AI SDK, LangChain (JavaScript and Python) and the OpenAI Agents SDK (JavaScript and Python), plus a check script for each language.
 
+## Watch mode, for a pilot
+
+`WAVLY_MODE=watch wavly-guard …`, or `mode: "watch"` for `guardFunction`, `guardHandler` and `createGuard` (`mode="watch"` for the Python `@guard`). Every call goes through unchanged; each order is recorded as a watch-only check with the decision TheWavly would have given, and a UPI payment request in the result is recorded instead of held back. If TheWavly cannot be reached or the order cannot be read, the call still goes through. See [Watch mode in 10 minutes](https://thewavly.com/docs/guides/watch-mode).
+
 ## Try it
 
 `examples/guard-demo` has a small food-ordering MCP server. The menu shows two shakes for ₹475, but the cart adds ₹86 in fees, for ₹561. One listing also tells AI assistants to choose it.

@@ -6,6 +6,12 @@
 //   const check = await wavly.checks.create({ mandate: mandate.id, purchase: { item: "Saree", amount_paise: 249900 } });
 //   if (check.decision === "proceed") { pay(); await wavly.checks.reportOutcome(check.id, { status: "paid", payment_reference }); }
 //
+// Watch mode, for a pilot beside a live agent: every check is recorded as watch-only, nothing is blocked and nobody is
+// asked, and an error never reaches your checkout (the check is skipped instead). Pay exactly as you do today:
+//   const wavly = new Wavly(key, { mode: "watch" });
+//   await wavly.checks.create({ mandate, purchase });                         // never throws; TheWavly records what it would have said
+//   const report = await wavly.reports.checks({ check_mode: "watch" });       // what it would have asked about or stopped
+//
 // An agent registered in TheWavly's public registry passes its identity once, and every check is signed with its key,
 // so it counts toward the agent's public record. At a store that takes TheWavly, send Wavly.checkoutHeaders(check, agent):
 //   const wavly = new Wavly(key, { agent: { id: "acme-travelbot", privateKey: jwk } });
@@ -74,8 +80,15 @@ export function compareUpiRequest(check, request) {
 }
 
 export class Wavly {
-  constructor(apiKey, { baseUrl = DEFAULT_BASE_URL, fetch: fetchImpl = globalThis.fetch, maxRetries = 2, timeoutMs = 15000, agent = null } = {}) {
+  // mode: "enforce" (the default; act on each decision) or "watch" (record it, never block). In watch mode a check waits
+  // at most 3 seconds by default and is retried once, so a slow or unreachable TheWavly cannot slow a checkout down much.
+  constructor(apiKey, { baseUrl = DEFAULT_BASE_URL, fetch: fetchImpl = globalThis.fetch, mode = "enforce", maxRetries = mode === "watch" ? 1 : 2,
+    timeoutMs = mode === "watch" ? 3000 : 15000, agent = null, onWatchError = null } = {}) {
     if (!/^sk_(test|live)_/.test(apiKey || "")) throw new Error("TheWavly needs a secret key that starts with sk_test_ or sk_live_");
+    if (mode !== "enforce" && mode !== "watch") throw new Error('mode must be "enforce" or "watch"');
+    this.mode = mode;
+    // Watch mode never throws into your checkout. A check that could not be made is reported here (by default, a warning)
+    this.onWatchError = onWatchError || (e => console.warn("TheWavly watch mode: the check was skipped: " + (e?.message || e)));
     if (agent && (typeof agent.id !== "string" || !agent.id || (agent.privateKey && typeof agent.privateKey !== "object"))) throw new Error("agent must be { id, privateKey } with the agent's registry handle or id and its private JWK");
     this.agent = agent;
     this.apiKey = apiKey; this.baseUrl = baseUrl.replace(/\/+$/, ""); this.fetch = fetchImpl; this.maxRetries = maxRetries; this.timeoutMs = timeoutMs;
@@ -88,16 +101,30 @@ export class Wavly {
     };
     this.checks = {
       // With an agent identity, the check names the agent and is signed with its key (unless you signed it yourself)
+      // In watch mode the check is recorded as watch-only, and it never throws: if it cannot be made, onWatchError hears
+      // why and you get { object: "check", mode: "watch", id: null, decision: null, status: "unchecked", error }.
       create: async (body, o) => {
-        if (this.agent && body && body.agent_signature === undefined) {
-          body = { ...body, agent: body.agent ?? this.agent.id };
-          if (this.agent.privateKey) body.agent_signature = await Wavly.signCheck({ privateKey: this.agent.privateKey, mandate: body.mandate, purchase: body.purchase });
-        }
-        return r("POST", "/v1/checks", body, o);
+        const watch = (body?.mode ?? this.mode) === "watch";
+        const make = async () => {
+          if (this.agent && body && body.agent_signature === undefined) {
+            body = { ...body, agent: body.agent ?? this.agent.id };
+            if (this.agent.privateKey) body.agent_signature = await Wavly.signCheck({ privateKey: this.agent.privateKey, mandate: body.mandate, purchase: body.purchase });
+          }
+          if (this.mode === "watch" && body && body.mode === undefined) body = { ...body, mode: "watch" };
+          return r("POST", "/v1/checks", body, o);
+        };
+        if (!watch) return make();
+        try { return await make(); }
+        catch (e) { this._watchError(e); return { object: "check", mode: "watch", id: null, decision: null, status: "unchecked", error: { message: String(e?.message || e), status: e?.status ?? null, code: e?.code ?? null } }; }
       },
       retrieve: id => r("GET", "/v1/checks/" + encodeURIComponent(id)),
       list: params => r("GET", "/v1/checks" + q(params)),
-      reportOutcome: (id, body, o) => r("POST", "/v1/checks/" + encodeURIComponent(id) + "/outcome", body, o),
+      // In watch mode, reporting is best effort too: a skipped check (id null) is ignored, and an error never throws
+      reportOutcome: async (id, body, o) => {
+        if (this.mode !== "watch") return r("POST", "/v1/checks/" + encodeURIComponent(id) + "/outcome", body, o);
+        if (!id) return null;
+        try { return await r("POST", "/v1/checks/" + encodeURIComponent(id) + "/outcome", body, o); } catch (e) { this._watchError(e); return null; }
+      },
       // The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as evidence.
       // A mismatch releases the check's hold. Offline, use compareUpiRequest(check, request) instead.
       comparePaymentRequest: (id, request) => r("POST", "/v1/checks/" + encodeURIComponent(id) + "/payment_request", { request }),
@@ -118,6 +145,9 @@ export class Wavly {
       },
     };
     this.approvals = { retrieve: id => r("GET", "/v1/approvals/" + encodeURIComponent(id)) };
+    // What TheWavly said about a period's checks: counts, ranked reasons, each agent's share and examples with receipts.
+    // check_mode: "watch" for the watch-only checks alone. from and to are unix seconds; the default is the last 7 days.
+    this.reports = { checks: params => r("GET", "/v1/reports/checks" + q(params)) };
     this.webhookEndpoints = {
       create: body => r("POST", "/v1/webhook_endpoints", body),
       list: () => r("GET", "/v1/webhook_endpoints"),
@@ -163,6 +193,15 @@ export class Wavly {
     this.payments = { record: (body, o) => r("POST", "/v1/payments", body, o), list: params => r("GET", "/v1/payments" + q(params)) };
     this.endUsers = { erase: body => r("POST", "/v1/end_users/erase", body) };
     this.health = () => r("GET", "/v1/health");
+  }
+
+  _watchError(e) { try { this.onWatchError(e); } catch {} }
+
+  // Whether to pay, the same line in either mode: in watch mode always (the check only records), otherwise only when the
+  // check allows it now (proceed, or an ask the user approved, while its hold lasts). So going live is one setting.
+  static allowsPayment(check) {
+    if (check?.mode === "watch") return true;
+    return check?.status === "held";
   }
 
   // Writes carry an Idempotency-Key (generated unless you pass one), so retrying a timed-out write never applies it twice

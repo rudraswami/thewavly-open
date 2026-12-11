@@ -48,6 +48,19 @@ if (check.decision === "proceed") {
 
 Every write carries an Idempotency-Key, which the SDK generates unless you pass one. So the SDK can retry 429, 5xx and network errors without applying a write twice.
 
+## Watch mode, for a pilot
+
+Run TheWavly beside a live agent without changing what it does. Each check is recorded as watch-only with the decision TheWavly would have given; nothing is blocked, nobody is asked, and `checks.create` never throws (it waits at most 3 seconds by default).
+
+```js
+const wavly = new Wavly(process.env.WAVLY_API_KEY, { mode: "watch" });
+const check = await wavly.checks.create({ mandate: mandate.id, purchase });   // pay as you do today
+await wavly.checks.reportOutcome(check.id, { status: "paid", payment_reference: order.id });
+const report = await wavly.reports.checks({ check_mode: "watch" });          // what it would have asked about or stopped
+```
+
+`Wavly.allowsPayment(check)` answers the same in either mode, so switching to `mode: "enforce"` later is one line. See [Watch mode in 10 minutes](https://thewavly.com/docs/guides/watch-mode).
+
 ## Verifying
 
 ```js

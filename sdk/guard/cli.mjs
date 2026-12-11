@@ -5,6 +5,9 @@
 //
 // Your MCP client starts wavly-guard instead of the server. Every message passes through untouched, except calls to the
 // tools named in guard.json, which are held until TheWavly answers (see guard.mjs).
+//
+// Watch mode for a pilot: WAVLY_MODE=watch (or "mode": "watch" in guard.json). Every call goes through as if the Guard
+// were not there, and TheWavly records what it would have said.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -16,7 +19,8 @@ const opt = k => { const i = argv.indexOf("--" + k); return i >= 0 && (sep < 0 |
 const command = sep >= 0 ? argv.slice(sep + 1) : [];
 if (!opt("config") || !command.length) { console.error("Usage: wavly-guard --config guard.json -- <command that starts your MCP server>"); process.exit(2); }
 const config = JSON.parse(readFileSync(opt("config"), "utf8"));
-const wavly = new Wavly(process.env.WAVLY_API_KEY, process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {});
+const mode = process.env.WAVLY_MODE || config.mode || "enforce";
+const wavly = new Wavly(process.env.WAVLY_API_KEY, { mode, ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}) });
 
 const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
 child.on("exit", code => process.exit(code ?? 0));
@@ -32,7 +36,7 @@ const callTool = (name, args) => new Promise((resolve, reject) => {
   setTimeout(() => { if (own.delete(id)) reject(new Error("no answer from the server")); }, 15000);
   toServer({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 });
-const guard = createGuard({ wavly, mandate: config.mandate || process.env.WAVLY_MANDATE, tools: config.tools || {}, agent: config.agent, callTool });
+const guard = createGuard({ wavly, mandate: config.mandate || process.env.WAVLY_MANDATE, tools: config.tools || {}, agent: config.agent, mode, callTool });
 
 createInterface({ input: child.stdout }).on("line", async line => {
   let msg; try { msg = JSON.parse(line); } catch { return process.stdout.write(line + "\n"); }
