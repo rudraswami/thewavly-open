@@ -2,24 +2,16 @@
 
 Lets any AI agent that speaks the Model Context Protocol check a purchase against what the user approved, before it pays. Works with Claude Desktop, Claude Code, Cursor and other MCP clients.
 
-## Install from the SDK bundle
+## Install
 
-Download the Apache-2.0 SDK bundle into your application directory and extract it:
-
-```bash
-curl -fL https://thewavly.com/sdk/thewavly-open.tar.gz -o thewavly-open.tar.gz
-tar -xzf thewavly-open.tar.gz
-```
-
-Node 20 or newer is required. The extracted MCP server has no dependencies and can run directly. In the configuration below, replace `/absolute/path/to` with the absolute path of the extracted `thewavly-open` directory.
-
+Node 20 or newer and git are required. `npx` fetches the server from this repository and runs it; it has no dependencies.
 
 ```json
 {
   "mcpServers": {
     "wavly": {
       "command": "npx",
-      "args": ["-y", "@thewavly/mcp"],
+      "args": ["-y", "github:rudraswami/thewavly-open"],
       "env": { "WAVLY_API_KEY": "sk_test_…" }
     }
   }
@@ -29,7 +21,7 @@ Node 20 or newer is required. The extracted MCP server has no dependencies and c
 In Claude Code, one command adds it:
 
 ```bash
-claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y @thewavly/mcp
+claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
 ```
 
 Then ask your agent to buy something: before it pays, it calls `wavly_check_purchase`.
