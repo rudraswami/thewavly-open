@@ -21,6 +21,21 @@ test("the MCP server starts and lists its tools", async () => {
   assert.deepEqual(list.result.tools.map(t => t.name).sort(), ["wavly_check_purchase", "wavly_create_mandate", "wavly_get_check", "wavly_report_payment"]);
 });
 
+test("without a key the MCP server still lists its tools, and a call says how to get one", async () => {
+  const { WAVLY_API_KEY: _k, ...env } = process.env;
+  const child = spawn(process.execPath, [new URL("../sdk/mcp/server.mjs", import.meta.url).pathname], { env });
+  let out = "";
+  child.stdout.on("data", d => { out += d; });
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "wavly_check_purchase", arguments: { mandate_id: "m", amount: 1 } } }) + "\n");
+  for (let i = 0; i < 50 && out.split("\n").filter(Boolean).length < 2; i++) await new Promise(r => setTimeout(r, 100));
+  child.kill();
+  const [list, call] = out.split("\n").filter(Boolean).map(l => JSON.parse(l));
+  assert.equal(list.result.tools.length, 4);
+  assert.equal(call.result.isError, true);
+  assert.match(call.result.content[0].text, /WAVLY_API_KEY/);
+});
+
 test("the verifier accepts a genuine token and rejects a changed one", () => {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const keys = [{ ...publicKey.export({ format: "jwk" }), kid: "k1" }];
