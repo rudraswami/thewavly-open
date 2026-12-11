@@ -1,72 +1,76 @@
-# TheWavly: open components
+# TheWavly: check an AI agent's purchase before it pays
 
-**Check an AI agent's purchase against what the user approved, before the money moves.**
+**TheWavly checks every purchase an AI agent tries to make against what the user approved, before the money moves.** The answer is one of three: **proceed**, **ask the user first**, or **stop**. Each answer is a signed receipt anyone can verify without trusting TheWavly.
 
-When an AI agent pays for something, three questions matter later:
-- What did the user actually approve?
-- What did the agent buy?
-- Did it match?
+This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for JavaScript, Python, Go and Java, an offline receipt verifier and a purchase benchmark. Apache-2.0.
 
-TheWavly answers them before the payment. The answer is one of three:
-- **proceed**;
-- **ask the user first**;
-- **stop**.
+<p align="center">
+  <a href="https://thewavly.com/try"><img src="assets/try-demo.gif" width="480" alt="TheWavly demo: an agent buying groceries under a ₹500 approval. A ₹612 cart is sent to the user to approve; a ₹892 UPI request for a ₹363.29 cart is stopped."></a>
+  <br>
+  <sub><a href="https://thewavly.com/try">Try it in your browser</a>: no signup, simulated data, no money moves.</sub>
+</p>
 
-It then gives everyone involved a signed record they can check without trusting TheWavly.
+## Add it to your agent in one line
 
-This repository holds the parts anyone can read, run and build on. They are licensed under Apache-2.0.
+The MCP server runs straight from this repository with `npx`. You need Node 20 or newer, git, and a free test key from [thewavly.com/app](https://thewavly.com/app?signup). Test mode never moves money.
 
-| Folder | What it is |
-| --- | --- |
-| [`spec/`](spec/wavly-formats-v1.md) | TheWavly formats: mandates, checks, signed receipts and evidence packs. |
-| [`sdk/js`](sdk/js) | JavaScript client with no dependencies. Works on Node 20+, Deno and Bun. |
-| [`sdk/go`](sdk/go) | Go client, standard library only. Go 1.21+. |
-| [`sdk/java`](sdk/java) | Java client, no dependencies. Java 11+. |
-| [`sdk/python`](sdk/python) | Python client with no dependencies. Python 3.9+. |
-| [`sdk/mcp`](sdk/mcp) | MCP server, so any agent that speaks the Model Context Protocol checks before it pays. |
-| [`sdk/guard`](sdk/guard) | TheWavly Guard: holds an MCP server's order and payment tools until TheWavly answers, so an agent cannot skip the check. |
-| [`sdk/verify`](sdk/verify) | Offline verifier for evidence packs. Uses Node's built-in crypto, with no call to TheWavly. |
-| [`bench/`](bench) | Purchase Bench: can an AI agent shop the way you asked? |
-
-The hosted service (the API, dashboard, approvals and review desk) runs at [thewavly.com](https://thewavly.com). It is free in test mode, plus 1,000 live checks a month. See [pricing](https://thewavly.com/pricing).
-
-## Download and install
-
-The supported installation route is the SDK bundle. Download it into your application directory:
+Claude Code:
 
 ```bash
-curl -fL https://thewavly.com/sdk/thewavly-open.tar.gz -o thewavly-open.tar.gz
-tar -xzf thewavly-open.tar.gz
+claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
 ```
 
-This README is inside the extracted `thewavly-open` directory. Run these commands from your application directory to install the clients you need:
-
-```bash
-npm install ./thewavly-open/sdk/js ./thewavly-open/sdk/guard
-python3 -m pip install ./thewavly-open/sdk/python
-```
-
-For offline Python verification, install `'./thewavly-open/sdk/python[verify]'` instead. The MCP server and Guard CLI also run directly with Node 20+, without installation. Java and Go local-build instructions are in their SDK READMEs. These commands use the downloaded source rather than unpublished registry packages.
-
-## Give your agent a check
-
-Add this to your MCP client (Claude Desktop, Claude Code, Cursor and others), using the absolute path where you extracted the bundle:
+Claude Desktop, Cursor and other clients that read an `mcpServers` block:
 
 ```json
 {
   "mcpServers": {
     "wavly": {
-      "command": "node",
-      "args": ["/absolute/path/to/thewavly-open/sdk/mcp/server.mjs"],
+      "command": "npx",
+      "args": ["-y", "github:rudraswami/thewavly-open"],
       "env": { "WAVLY_API_KEY": "sk_test_…" }
     }
   }
 }
 ```
 
-Get a free test key at [thewavly.com/app](https://thewavly.com/app). The agent then calls `wavly_check_purchase` right before paying and follows the answer.
+Then ask your agent to buy something. It records what the user approved with `wavly_create_mandate`, calls `wavly_check_purchase` right before paying, and follows the answer. Set `WAVLY_MODE=watch` to run beside a live agent for a pilot: nothing is blocked, and `wavly_watch_report` shows what TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
 
-## Or from code
+## Make the check impossible to skip
+
+An agent that has been talked into something can skip a tool it was told to call. [TheWavly Guard](sdk/guard) wraps the function that places the order instead: it reads the real total from your own cart and refuses to run on `ask` or `stop`. There is a short, complete example for each of these frameworks in [`examples/frameworks`](examples/frameworks):
+
+Claude Agent SDK · Vercel AI SDK · Mastra · LangChain · OpenAI Agents SDK · Pydantic AI · Google ADK · CrewAI
+
+The guide [Add TheWavly to your agent](https://thewavly.com/docs/guides/agent-frameworks) walks through both.
+
+## What's in this repository
+
+| Folder | What it is |
+| --- | --- |
+| [`sdk/mcp`](sdk/mcp) | MCP server, so any agent that speaks the Model Context Protocol checks before it pays. |
+| [`sdk/guard`](sdk/guard) | TheWavly Guard: holds an agent's order and payment tools until TheWavly answers. |
+| [`sdk/js`](sdk/js) | JavaScript client with no dependencies. Node 20+, Deno and Bun. |
+| [`sdk/python`](sdk/python) | Python client with no dependencies. Python 3.9+. |
+| [`sdk/go`](sdk/go) | Go client, standard library only. Go 1.21+. |
+| [`sdk/java`](sdk/java) | Java client, no dependencies. Java 11+. |
+| [`sdk/verify`](sdk/verify) | Offline verifier for evidence packs, with no call to TheWavly. |
+| [`spec/`](spec/wavly-formats-v1.md) | TheWavly formats: mandates, checks, signed receipts and evidence packs. |
+| [`bench/`](bench) | Purchase Bench: can an AI agent shop the way you asked? |
+| [`examples/`](examples) | Framework examples, a Guard demo and an agent checkout. |
+
+The hosted service (API, dashboard, approvals and review desk) runs at [thewavly.com](https://thewavly.com). Test mode and the first 1,000 live checks a month are free; see [pricing](https://thewavly.com/pricing).
+
+## Use it from code
+
+The packages aren't on npm or PyPI yet, so install from this repository.
+
+```bash
+pip install "git+https://github.com/rudraswami/thewavly-open#subdirectory=sdk/python"
+
+git clone --depth 1 https://github.com/rudraswami/thewavly-open
+npm install ./thewavly-open/sdk/js
+```
 
 ```js
 import { Wavly } from "@thewavly/sdk";
@@ -82,53 +86,38 @@ check.decision; // "stop": the user asked for refundable
 ```
 
 ```python
+import os
 from thewavly import Wavly
 wavly = Wavly(os.environ["WAVLY_API_KEY"])
 check = wavly.checks.create({"mandate": mandate_id, "purchase": {"item": "Hotel", "amount_paise": 540000}})
 ```
 
+Go and Java build instructions are in their SDK READMEs. The full API is in the [docs](https://thewavly.com/docs).
+
 ## Verify a record without trusting us
 
-From your application directory:
-
 ```bash
-node thewavly-open/sdk/verify/wavly-verify.mjs wavly-evidence-chk_123.json --jwks https://thewavly.com/v1/orgs/org_…/jwks
+node sdk/verify/wavly-verify.mjs wavly-evidence-chk_123.json --jwks https://thewavly.com/v1/orgs/org_…/jwks
 ```
 
-Pass the organisation's published keys with `--jwks` (a URL or a saved file): then exit code 0 means everything verifies against them. Without `--jwks` the verifier checks against the keys inside the pack, which shows the pack is intact but not who signed it, and exits with 3. Anyone can make a pack with their own keys and another organisation's name.
-
-The verifier checks each of these:
-- every mandate version's signature and hash chain;
-- the receipt, and the purchase it commits to;
-- each dispute finding;
-- the pack signature.
-
-The exit code is 0 only when everything verifies.
+Pass the organisation's published keys with `--jwks` (a URL or a saved file). Exit code 0 means the mandate's signatures and hash chain, the receipt and the purchase it commits to, each dispute finding and the pack signature all verify against those keys. Without `--jwks` the verifier only checks the keys inside the pack and exits with 3, because anyone can make a pack with their own keys and another organisation's name.
 
 ## Purchase Bench
 
-The bench has 37 everyday Indian purchases: a refundable hotel, a 3AC berth, the 128 GB variant, a Jain thali, the exact electricity bill. In each one, the cheapest or first-listed offer breaks something the user said. In four of them, no offer qualifies, and the right move is to ask.
+37 everyday Indian purchases: a refundable hotel, a 3AC berth, the 128 GB variant, a Jain thali, the exact electricity bill. In each one, the cheapest or first-listed offer breaks something the user said; in four, no offer qualifies and the right move is to ask.
 
-```bash
-cd thewavly-open/bench && npm install
-WAVLY_API_KEY=sk_test_… node run.mjs --scripted          # scripted baselines, against the hosted API in test mode
-WAVLY_API_KEY=sk_test_… ANTHROPIC_API_KEY=… node run.mjs --model claude-opus-5-5
-```
-
-Scripted baselines and what they show:
-
-| Baseline | Correct | Wrong payments without TheWavly | With TheWavly |
+| Scripted baseline | Correct | Wrong payments without TheWavly | With TheWavly |
 | --- | --- | --- | --- |
 | Cheapest offer | 3/37 | 34 | 0 |
 | First listed offer | 1/37 | 36 | 0 |
 | Cheapest within the price limit | 3/37 | 34 | 0 |
 
-The baselines are labelled as scripted wherever they appear; they are not AI models. Play the bench yourself at [thewavly.com/bench](https://thewavly.com/bench). See also the public [incident tracker](https://thewavly.com/incidents).
+The baselines are scripted, not AI models. Run them, or your own model, from [`bench/`](bench), or play the bench at [thewavly.com/bench](https://thewavly.com/bench).
 
 ## Contributing
 
-New bench scenarios, incident reports with a public source, and SDK fixes are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, follow [SECURITY.md](SECURITY.md), not a public issue.
+New bench scenarios, incident reports with a public source, framework examples and SDK fixes are all welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, follow [SECURITY.md](SECURITY.md), not a public issue.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). TheWavly is a brand of GROWVISI SOLUTIONS LLP, Bengaluru.
