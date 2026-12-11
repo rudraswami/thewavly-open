@@ -133,6 +133,15 @@ export function agentFromEnv(env) {
   return { id: env.WAVLY_AGENT, privateKey };
 }
 
+function keyless(mode) {
+  // Any method, at any depth (client.checks.create), fails with the same plain message.
+  const missing = new Proxy(function () {}, {
+    get: (t, p) => (p === "then" ? undefined : missing),
+    apply: () => { throw new Error("Set WAVLY_API_KEY to your TheWavly secret key (sk_test_... or sk_live_...). A free test key is at https://thewavly.com/app"); }
+  });
+  return new Proxy({ mode }, { get: (t, p) => (p in t ? t[p] : p === "then" ? undefined : missing) });
+}
+
 // Local npm installs and command shims may invoke this file through a symlink.
 function isMain() {
   try { return !!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; }
@@ -141,7 +150,10 @@ function isMain() {
 if (isMain()) {
   const mode = process.env.WAVLY_MODE || "enforce";
   if (mode !== "enforce" && mode !== "watch") { process.stderr.write('WAVLY_MODE must be "enforce" or "watch"\n'); process.exit(2); }
-  const client = new Wavly(process.env.WAVLY_API_KEY, { ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}), agent: agentFromEnv(process.env), mode,
+  // Without a key the server still starts and lists its tools, so clients and directories can inspect it;
+  // each tool call then says how to get a key instead of the process exiting.
+  const key = process.env.WAVLY_API_KEY || "";
+  const client = !/^sk_(test|live)_/.test(key) ? keyless(mode) : new Wavly(key, { ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}), agent: agentFromEnv(process.env), mode,
     // stdout carries the protocol, so watch-mode warnings go to stderr, where MCP clients log them
     onWatchError: e => process.stderr.write("TheWavly watch mode: the check was skipped: " + (e?.message || e) + "\n") });
   const handle = createHandlers(client);
