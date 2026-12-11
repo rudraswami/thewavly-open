@@ -45,7 +45,8 @@ jobs:
           assert server['repository']['url'] == f'https://github.com/{repo}'
           assert server['name'] == mcp['mcpName'] == f"io.github.{repo.split('/')[0]}/wavly"
           assert server['version'] == package['version'] == version
-          assert (package['registryType'], package['identifier']) == ('npm', mcp['name'])
+          # Until the npm package exists, server.json lists the MCP Bundle from the GitHub release instead
+          assert (package['registryType'], package['identifier']) == ('npm', mcp['name']) or (package['registryType'] == 'mcpb' and package['fileSha256'])
           PY
       - run: node --test tests/*.test.mjs
       - run: python -m unittest discover -s sdk/python/tests -v

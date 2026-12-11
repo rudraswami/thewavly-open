@@ -1,6 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.rudraswami/wavly",
+  "title": "TheWavly",
   "description": "Check an AI agent’s purchase against the user’s approval before it pays.",
   "repository": {
     "url": "https://github.com/rudraswami/thewavly-open",
@@ -9,9 +10,10 @@
   "version": "0.2.0",
   "packages": [
     {
-      "registryType": "npm",
-      "identifier": "@thewavly/mcp",
+      "registryType": "mcpb",
+      "identifier": "https://github.com/rudraswami/thewavly-open/releases/download/mcpb-0.2.0/thewavly-mcp-0.2.0.mcpb",
       "version": "0.2.0",
+      "fileSha256": "e8b4fd0808d0a0d64998dba29e647d2c3e79cca4b733053607b5be6474abcffe",
       "transport": {
         "type": "stdio"
       },
