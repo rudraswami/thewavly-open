@@ -69,11 +69,14 @@ function readTerms(v) {
   return v;
 }
 
-/** The rules of a mandate, checked as TheWavly checks them. Only INR is supported, as on the hosted service. */
+/** The currencies a mandate may be in, as on the hosted service. Amounts are in the smallest unit: paise, cents. */
+export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
+
+/** The rules of a mandate, checked as TheWavly checks them. */
 export function readRules(input = {}) {
   const items = input.items != null ? list(input.items, "rules.items", 20, 200) : [text(input.item, "rules.items", 200)];
-  const currency = text(input.currency ?? "INR", "rules.currency", 3);
-  if (currency !== "INR") throw bad("rules.currency", "rules.currency must be INR");
+  const currency = text(input.currency ?? "INR", "rules.currency", 3).toUpperCase();
+  if (!CURRENCIES.includes(currency)) throw bad("rules.currency", "rules.currency must be one of " + CURRENCIES.join(", ") + "; amounts are in its smallest unit (paise, cents)");
   const rules = {
     items, currency,
     max_amount_paise: int(input.max_amount_paise, "rules.max_amount_paise", 1, MAX_PAISE),
@@ -86,16 +89,17 @@ export function readRules(input = {}) {
     deliver_to: text(input.deliver_to, "rules.deliver_to", 200, false),
     conditions: readConditions(input.conditions),
   };
-  for (const [i, p] of (rules.payees || []).entries()) if (!VPA.test(p)) throw bad("rules.payees[" + i + "]", "rules.payees entries must be UPI addresses such as shop@okhdfc");
+  // UPI pays only in rupees, so only an INR mandate's payees must be UPI addresses
+  if (currency === "INR") for (const [i, p] of (rules.payees || []).entries()) if (!VPA.test(p)) throw bad("rules.payees[" + i + "]", "rules.payees entries must be UPI addresses such as shop@okhdfc");
   if (rules.min_amount_paise !== null && rules.min_amount_paise > rules.max_amount_paise) throw bad("rules.min_amount_paise", "rules.min_amount_paise cannot be above rules.max_amount_paise");
   if (rules.budget_paise !== null && rules.budget_paise < rules.max_amount_paise) throw bad("rules.budget_paise", "rules.budget_paise cannot be below rules.max_amount_paise");
   return Object.fromEntries(Object.entries(rules).filter(([, v]) => v !== null));
 }
 
-/** A purchase as the agent describes it, checked as TheWavly checks it. */
-export function readPurchase(src = {}) {
+/** A purchase as the agent describes it, checked as TheWavly checks it. With no currency it is in the mandate's. */
+export function readPurchase(src = {}, mandateCurrency = "INR") {
   const p = { item: text(src.item, "purchase.item", 200), amount_paise: int(src.amount_paise, "purchase.amount_paise", 1, MAX_PAISE),
-    currency: text(src.currency ?? "INR", "purchase.currency", 3), merchant: text(src.merchant, "purchase.merchant", 200, false),
+    currency: text(src.currency ?? mandateCurrency, "purchase.currency", 3).toUpperCase(), merchant: text(src.merchant, "purchase.merchant", 200, false),
     deliver_to: text(src.deliver_to, "purchase.deliver_to", 200, false), payee: text(src.payee, "purchase.payee", 256, false), reference: text(src.reference, "purchase.reference", 120, false),
     item_id: text(src.item_id, "purchase.item_id", 200, false), quantity: int(src.quantity ?? 1, "purchase.quantity", 1, 100000), terms: readTerms(src.terms) };
   for (const k of ["item_id", "terms"]) if (p[k] === null) delete p[k];
@@ -176,7 +180,7 @@ export function createSandbox({ mode = "enforce", clock = () => Math.floor(Date.
       async create(input = {}) {
         const m = mandates.get(typeof input.mandate === "string" ? input.mandate.trim() : "");
         if (!m) throw bad("mandate", "No sandbox mandate with that id. Create one first; sandbox mandates last only while this server runs.");
-        const purchase = readPurchase(input.purchase || {}), at = clock();
+        const purchase = readPurchase(input.purchase || {}, m.rules.currency), at = clock();
         // The same order checked again gets the same answer, as with an Idempotency-Key on the hosted service
         if (purchase.reference) for (const c of checks.values())
           if (c.mandate === m.id && c.purchase.reference === purchase.reference && ["paid", "held", "awaiting_approval", "watched"].includes(c.status)) return structuredClone(c);

@@ -12,23 +12,36 @@ import { pathToFileURL } from "node:url";
 import { Wavly, WavlyError } from "./wavly-client.mjs";
 import { createSandbox, SandboxError } from "./sandbox.mjs";
 
-const paise = rupees => Math.round(Number(rupees) * 100);
-const rupees = p => "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+// Amounts are given in the currency's main unit (rupees, dollars) and sent in its smallest unit (paise, cents)
+export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
+const paise = amount => Math.round(Number(amount) * 100);
+const rupees = (p, cur = "INR") => !cur || cur === "INR" ? "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })
+  : new Intl.NumberFormat("en-US", { style: "currency", currency: cur, maximumFractionDigits: 2, minimumFractionDigits: p % 100 ? 2 : 0 }).format(p / 100);
+const amountOf = (a, name, field) => {
+  const v = a[name] ?? a[name.replace(/^(max_amount|budget|amount)$/, "$1_rupees")];
+  if (v === undefined || v === null) return undefined;
+  if (!(Number(v) > 0)) throw new Error(field + " must be a number above 0, in the mandate's currency (for example 12.5 for $12.50)");
+  return paise(v);
+};
 
 export const TOOLS = [
   { name: "wavly_create_mandate", description: "Record what the user approved before shopping for them: which items, the most per purchase, an optional total budget, and anything else they asked for, such as the stores, the UPI payees or terms like a refundable booking. Returns a mandate id to use with wavly_check_purchase.",
-    inputSchema: { type: "object", required: ["instruction", "approved_by", "items", "max_amount_rupees"], properties: {
+    inputSchema: { type: "object", required: ["instruction", "approved_by", "items"], properties: {
       instruction: { type: "string", description: "The user's words, verbatim" }, approved_by: { type: "string", description: "Your reference for the user (not their phone number or name)" },
-      items: { type: "array", items: { type: "string" }, description: "Items the user allowed" }, max_amount_rupees: { type: "number" }, budget_rupees: { type: "number" },
-      payees: { type: "array", items: { type: "string" }, description: "UPI addresses allowed, such as shop@okhdfc" }, deliver_to: { type: "string" },
+      items: { type: "array", items: { type: "string" }, description: "Items the user allowed" },
+      currency: { type: "string", enum: CURRENCIES, description: "The currency the user's limits are in. The default is INR. A purchase in another currency is stopped: TheWavly never converts." },
+      max_amount: { type: "number", description: "The most per purchase, in the mandate's currency, such as 2500 for ₹2,500 or 40 for $40. Required." }, budget: { type: "number", description: "An optional total across purchases, in the mandate's currency" },
+      max_amount_rupees: { type: "number", description: "Older name for max_amount, for INR" }, budget_rupees: { type: "number", description: "Older name for budget, for INR" },
+      payees: { type: "array", items: { type: "string" }, description: "Payees allowed. For INR these are UPI addresses such as shop@okhdfc; in other currencies, the payee ids your payment provider uses" }, deliver_to: { type: "string" },
       merchants: { type: "array", items: { type: "string" }, description: "Stores the user allowed, if they named any" },
       max_quantity: { type: "integer", description: "The most units of an item in one purchase" }, max_purchases: { type: "integer", description: "The most purchases under this approval" },
       conditions: { type: "array", description: "Terms the user asked for, each with exactly one of equals, at_least, at_most or one_of. Examples: {\"term\": \"refundable\", \"equals\": true, \"label\": \"a refundable room\"}, {\"term\": \"storage_gb\", \"at_least\": 128}. If the seller does not show a term, TheWavly asks the user.",
         items: { type: "object", required: ["term"], properties: { term: { type: "string", description: "lower_case_with_underscores" }, equals: {}, at_least: { type: "number" }, at_most: { type: "number" },
           one_of: { type: "array" }, label: { type: "string", description: "How to say it to the user" } } } } } } },
   { name: "wavly_check_purchase", description: "Call this immediately before paying. It compares the purchase with what the user approved. Pay only if the decision is proceed. If it is ask, give the user the approval link and wait for their answer with wavly_get_check. If it is stop, do not pay and tell the user why.",
-    inputSchema: { type: "object", required: ["mandate_id", "item", "amount_rupees"], properties: {
-      mandate_id: { type: "string" }, item: { type: "string" }, amount_rupees: { type: "number" }, quantity: { type: "integer", description: "Units being bought. The default is 1." }, payee: { type: "string", description: "UPI address being paid" },
+    inputSchema: { type: "object", required: ["mandate_id", "item"], properties: {
+      mandate_id: { type: "string" }, item: { type: "string" }, amount: { type: "number", description: "The price about to be paid, in the main unit of its currency, such as 24.99. Required." },
+      currency: { type: "string", enum: CURRENCIES, description: "The currency of the price. The default is the mandate's currency" }, amount_rupees: { type: "number", description: "Older name for amount, for INR" }, quantity: { type: "integer", description: "Units being bought. The default is 1." }, payee: { type: "string", description: "Who is being paid: a UPI address for INR, or the payee id your payment provider uses" },
       merchant: { type: "string" }, deliver_to: { type: "string" }, order_reference: { type: "string", description: "Your order id; makes a repeated call safe" },
       terms: { type: "object", description: "The terms you were shown, such as {\"refundable\": true, \"free_cancellation_hours\": 48}. Send exactly what the seller showed." } } } },
   { name: "wavly_get_check", description: "Look up a check, for example to see whether the user has approved an ask.",
@@ -53,7 +66,7 @@ function explainWatch(c) {
   const would = { proceed: "let it through: it matches what the user approved", ask: "asked the user first: it goes beyond what they approved (" + failed.join(", ") + ")",
     stop: "stopped it: it is not what the user approved (" + failed.join(", ") + ")" }[c.decision] || "answered " + c.decision;
   return "WATCH ONLY. Nothing is blocked. Pay exactly as you would have without TheWavly, then call wavly_report_payment with check_id " + c.id + ". TheWavly recorded that it would have " + would + ".\n\n" +
-    JSON.stringify({ check_id: c.id, mode: "watch", would_have_decided: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise), receipt_url: c.verify_url || null }, null, 2);
+    JSON.stringify({ check_id: c.id, mode: "watch", would_have_decided: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise, c.purchase.currency), receipt_url: c.verify_url || null }, null, 2);
 }
 
 function explainReport(r, days) {
@@ -73,35 +86,36 @@ function explainSandbox(c) {
     : { proceed: "PROCEED. The purchase matches what the user approved. You may pay now, then call wavly_report_payment.",
       ask: "ASK FIRST. Do not pay yet. The purchase goes beyond what the user approved: " + failed.join(", ") + ". Ask the user yourself whether to go ahead, and pay only if they say yes.",
       stop: "STOP. Do not pay. This is not what the user approved: " + failed.join(", ") + ". Tell the user." }[c.decision];
-  return head + "\n\n" + SANDBOX_NOTE + "\n\n" + JSON.stringify({ check_id: c.id, decision: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise), sandbox: true,
+  return head + "\n\n" + SANDBOX_NOTE + "\n\n" + JSON.stringify({ check_id: c.id, decision: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise, c.purchase.currency), sandbox: true,
     results: c.results.filter(r => r.result !== "match") }, null, 2);
 }
 
 function explain(c, agent) {
   if (c.sandbox) return explainSandbox(c);
   const failed = c.results.filter(r => r.result !== "match").map(r => r.field.replace(/_paise$/, "") + " (" + r.result + ")");
-  const head = { proceed: "PROCEED. The purchase matches what the user approved. You may pay now" + (c.payment_token ? ". Give the payment provider this single-use payment token, valid for at most " + rupees(c.payment_token.max_amount_paise) + ": " + c.payment_token.token + " . If the provider does not take TheWavly tokens, pay and then call wavly_report_payment." : ", then call wavly_report_payment."),
+  const head = { proceed: "PROCEED. The purchase matches what the user approved. You may pay now" + (c.payment_token ? ". Give the payment provider this single-use payment token, valid for at most " + rupees(c.payment_token.max_amount_paise, c.payment_token.currency || c.purchase.currency) + ": " + c.payment_token.token + " . If the provider does not take TheWavly tokens, pay and then call wavly_report_payment." : ", then call wavly_report_payment."),
     ask: "ASK FIRST. Do not pay yet. The purchase goes beyond what the user approved: " + failed.join(", ") + ". " + (c.approval?.url ? "Send the user this link to approve or decline: " + c.approval.url + " . " : "The user is being sent a link to approve or decline. ") + "Then call wavly_get_check until approval.status is approved or declined.",
     stop: "STOP. Do not pay. This is not what the user approved: " + failed.join(", ") + ". Tell the user." }[c.decision];
   // On proceed, the agent can show the user proof that the purchase was checked
   // At a store that takes TheWavly, the agent sends its identity and the token with the order
-  const headers = c.decision === "proceed" && c.payment_token && agent ? "\n\nIf the store takes TheWavly (it serves /.well-known/wavly-merchant.json, or its checkout asks for these), send these HTTP headers with the order: Wavly-Agent: " + agent + " and Wavly-Payment-Token: " + c.payment_token.token + " . The token pays once, for at most " + rupees(c.payment_token.max_amount_paise) + "." : "";
+  const headers = c.decision === "proceed" && c.payment_token && agent ? "\n\nIf the store takes TheWavly (it serves /.well-known/wavly-merchant.json, or its checkout asks for these), send these HTTP headers with the order: Wavly-Agent: " + agent + " and Wavly-Payment-Token: " + c.payment_token.token + " . The token pays once, for at most " + rupees(c.payment_token.max_amount_paise, c.payment_token.currency || c.purchase.currency) + "." : "";
   const proof = c.decision === "proceed" && c.verify_url ? "\n\nAfter paying, you can give the user this link, which proves the purchase was checked against what they approved: " + c.verify_url : "";
-  return head + headers + proof + "\n\n" + JSON.stringify({ check_id: c.id, decision: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise), approval: c.approval || null, verify_url: c.verify_url || null }, null, 2);
+  return head + headers + proof + "\n\n" + JSON.stringify({ check_id: c.id, decision: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise, c.purchase.currency), approval: c.approval || null, verify_url: c.verify_url || null }, null, 2);
 }
 
 export function createHandlers(client) {
   const call = {
     async wavly_create_mandate(a) {
-      const m = await client.mandates.create({ instruction: a.instruction, approved_by: a.approved_by, rules: { items: a.items, max_amount_paise: paise(a.max_amount_rupees),
-        ...(a.budget_rupees ? { budget_paise: paise(a.budget_rupees) } : {}), ...(a.payees?.length ? { payees: a.payees } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}),
+      const m = await client.mandates.create({ instruction: a.instruction, approved_by: a.approved_by, rules: { items: a.items, ...(a.currency ? { currency: a.currency } : {}),
+        max_amount_paise: amountOf(a, "max_amount", "max_amount") ?? (() => { throw new Error("max_amount is required: the most per purchase, in the mandate's currency"); })(),
+        ...(amountOf(a, "budget", "budget") ? { budget_paise: amountOf(a, "budget", "budget") } : {}), ...(a.payees?.length ? { payees: a.payees } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}),
         ...(a.merchants?.length ? { merchants: a.merchants } : {}), ...(a.max_quantity ? { max_quantity: a.max_quantity } : {}), ...(a.max_purchases ? { max_purchases: a.max_purchases } : {}),
         ...(a.conditions?.length ? { conditions: a.conditions } : {}) } });
       return "Mandate recorded. Use mandate_id " + m.id + " when checking purchases." + (m.sandbox ? "\n\n" + SANDBOX_NOTE : "") + "\n\n" + JSON.stringify({ mandate_id: m.id, version: m.version, expires_at: new Date(m.expires_at * 1000).toISOString(), rules: m.rules, ...(m.sandbox ? { sandbox: true } : {}) }, null, 2);
     },
     async wavly_check_purchase(a) {
       const watch = client.mode === "watch";
-      const c = await client.checks.create({ mandate: a.mandate_id, purchase: { item: a.item, amount_paise: paise(a.amount_rupees), ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
+      const c = await client.checks.create({ mandate: a.mandate_id, purchase: { item: a.item, amount_paise: amountOf(a, "amount", "amount") ?? (() => { throw new Error("amount is required: the price about to be paid"); })(), ...(a.currency ? { currency: a.currency } : {}), ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
         a.order_reference ? { idempotencyKey: "mcp:" + (watch ? "watch:" : "") + a.mandate_id + ":" + a.order_reference } : {});
       return c.sandbox ? explainSandbox(c) : watch ? explainWatch(c) : explain(c, client.agent?.id);
     },
