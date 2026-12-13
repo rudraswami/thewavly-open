@@ -44,7 +44,7 @@ Tools:
 
 On PROCEED, the agent is also told which headers to send a store that takes TheWavly: `Wavly-Agent` and `Wavly-Payment-Token`. Such a store verifies them before it charges; see [For merchants](https://thewavly.com/developers#merchants).
 
-Amounts are in rupees for the agent's convenience. The server converts them to paise for the API. Set `WAVLY_BASE_URL` to point at another TheWavly deployment.
+Amounts are in the main unit of the mandate's currency for the agent's convenience (2500 for ₹2,500, 40 for $40), and the server converts them to the smallest unit for the API. A mandate is in INR unless `wavly_create_mandate` is given another `currency`: USD, EUR, GBP, AUD, CAD, SGD or AED. The older `max_amount_rupees`, `budget_rupees` and `amount_rupees` fields still work. Set `WAVLY_BASE_URL` to point at another TheWavly deployment.
 
 Using a test key (`sk_test_…`) is free and never moves money. Get one at [thewavly.com/app](https://thewavly.com/app?signup).
 
