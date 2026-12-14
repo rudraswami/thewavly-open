@@ -19,6 +19,19 @@
 //   await fetch(store + "/checkout", { headers: Wavly.checkoutHeaders(check, "acme-travelbot"), … });
 
 export const DEFAULT_BASE_URL = "https://thewavly.com";
+export const VERSION = "0.3.0";
+const USER_AGENT = "wavly-js/" + VERSION;
+
+// The secret key (or a payment token) goes with every request, so a base URL must be HTTPS. Plain HTTP is allowed only
+// to this machine, for a local TheWavly in development.
+export function apiBase(baseUrl) {
+  let u;
+  try { u = new URL(String(baseUrl)); } catch { throw new Error("TheWavly baseUrl must be a full URL, such as https://thewavly.com"); }
+  const local = u.hostname === "localhost" || u.hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) throw new Error("TheWavly baseUrl must use https (plain http only for localhost), so the secret key is never sent unencrypted");
+  if (u.username || u.password || u.search || u.hash) throw new Error("TheWavly baseUrl must not contain a user name, password, query or fragment");
+  return u.href.replace(/\/+$/, "");
+}
 
 export class WavlyError extends Error {
   constructor(status, body) {
@@ -91,7 +104,7 @@ export class Wavly {
     this.onWatchError = onWatchError || (e => console.warn("TheWavly watch mode: the check was skipped: " + (e?.message || e)));
     if (agent && (typeof agent.id !== "string" || !agent.id || (agent.privateKey && typeof agent.privateKey !== "object"))) throw new Error("agent must be { id, privateKey } with the agent's registry handle or id and its private JWK");
     this.agent = agent;
-    this.apiKey = apiKey; this.baseUrl = baseUrl.replace(/\/+$/, ""); this.fetch = fetchImpl; this.maxRetries = maxRetries; this.timeoutMs = timeoutMs;
+    this.apiKey = apiKey; this.baseUrl = apiBase(baseUrl); this.fetch = fetchImpl; this.maxRetries = maxRetries; this.timeoutMs = timeoutMs;
     const r = this.request.bind(this), q = params => { const s = new URLSearchParams(Object.entries(params || {}).filter(([, v]) => v != null)).toString(); return s ? "?" + s : ""; };
     this.mandates = {
       create: (body, o) => r("POST", "/v1/mandates", body, o),
@@ -211,7 +224,7 @@ export class Wavly {
       let res, data;
       try {
         res = await this.fetch(this.baseUrl + path, { method, signal: AbortSignal.timeout(this.timeoutMs),
-          headers: { authorization: "Bearer " + this.apiKey, "user-agent": "wavly-js/0.1", ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(key ? { "idempotency-key": key } : {}) },
+          headers: { authorization: "Bearer " + this.apiKey, "user-agent": USER_AGENT, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(key ? { "idempotency-key": key } : {}) },
           body: body !== undefined ? JSON.stringify(body) : undefined });
         data = await res.json().catch(() => null);
       } catch (e) {
@@ -220,7 +233,8 @@ export class Wavly {
       }
       if (res.ok) return data;
       const retryable = res.status === 429 || res.status >= 500 || (res.status === 409 && data?.error?.code === "busy");
-      if (retryable && attempt < this.maxRetries) { await sleep(Math.max(+(res.headers.get?.("retry-after") || 0) * 1000, 400 * 2 ** attempt)); continue; }
+      // Retry-After in seconds is honoured up to 30 seconds; an HTTP date or nonsense falls back to the backoff
+      if (retryable && attempt < this.maxRetries) { const after = Number(res.headers.get?.("retry-after")); await sleep(Math.min(30000, Math.max(Number.isFinite(after) && after > 0 ? after * 1000 : 0, 400 * 2 ** attempt))); continue; }
       throw new WavlyError(res.status, data);
     }
   }
@@ -239,7 +253,7 @@ export class Wavly {
   // Whether a store takes TheWavly payment tokens: its /.well-known/wavly-merchant.json, or null
   static async merchantInfo(storeUrl, { fetch: f = globalThis.fetch, timeoutMs = 5000 } = {}) {
     try {
-      const res = await f(new URL("/.well-known/wavly-merchant.json", storeUrl).href, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json", "user-agent": "wavly-js/0.1" } });
+      const res = await f(new URL("/.well-known/wavly-merchant.json", storeUrl).href, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json", "user-agent": USER_AGENT } });
       if (!res.ok) return null;
       const info = await res.json();
       return Array.isArray(info?.accepts) && info.accepts.includes("wavly-payment-token") ? info : null;
@@ -264,7 +278,7 @@ export class Wavly {
     return Wavly.#public(f, baseUrl, "/v1/payment_tokens/fulfilment", body);
   }
   static async #public(f, baseUrl, path, body) {
-    const res = await f(baseUrl.replace(/\/+$/, "") + path, { method: "POST", headers: { "content-type": "application/json", "user-agent": "wavly-js/0.1" }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    const res = await f(apiBase(baseUrl) + path, { method: "POST", headers: { "content-type": "application/json", "user-agent": USER_AGENT }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new WavlyError(res.status, data);
     return data;

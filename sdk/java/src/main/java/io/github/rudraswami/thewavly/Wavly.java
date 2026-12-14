@@ -69,11 +69,26 @@ public final class Wavly {
     if (apiKey == null || !(apiKey.startsWith("sk_test_") || apiKey.startsWith("sk_live_")))
       throw new IllegalArgumentException("TheWavly needs a secret key that starts with sk_test_ or sk_live_");
     this.apiKey = apiKey;
-    this.baseUrl = baseUrl.replaceAll("/+$", "");
+    this.baseUrl = checkBaseUrl(baseUrl);
     this.maxRetries = maxRetries;
     this.timeout = timeout;
     this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
     this.agentId = null; this.agentKey = null;
+  }
+
+  // The secret key goes with every request, so a base URL must be HTTPS. Plain HTTP is allowed only to this machine.
+  static String checkBaseUrl(String baseUrl) {
+    URI u;
+    try { u = new URI(baseUrl == null ? "" : baseUrl); } catch (java.net.URISyntaxException e) { u = null; }
+    if (u == null || u.getScheme() == null || u.getHost() == null)
+      throw new IllegalArgumentException("TheWavly base URL must be a full URL, such as https://thewavly.com");
+    String host = u.getHost();
+    boolean local = host.equals("localhost") || host.equals("[::1]") || host.startsWith("127.");
+    if (!u.getScheme().equals("https") && !(u.getScheme().equals("http") && local))
+      throw new IllegalArgumentException("TheWavly base URL must use https (plain http only for localhost), so the secret key is never sent unencrypted");
+    if (u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null)
+      throw new IllegalArgumentException("TheWavly base URL must not contain a user name, password, query or fragment");
+    return baseUrl.replaceAll("/+$", "");
   }
 
   /** An error answer from the API. */

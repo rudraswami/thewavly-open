@@ -105,3 +105,88 @@ test("TheWavly Guard blocks an order it cannot check (no TheWavly reachable): fa
   assert.equal((await call("place_order", { cart_id: "cart_1" })).isError, true);
   assert.equal(shop.orders.length, 0);
 });
+
+// Talks to the MCP server over stdio: sends each line, then returns the parsed replies once `count` have arrived
+async function session(env, lines, count) {
+  const child = spawn(process.execPath, [new URL("../sdk/mcp/server.mjs", import.meta.url).pathname], { env });
+  let out = "", err = "";
+  child.stdout.on("data", d => { out += d; });
+  child.stderr.on("data", d => { err += d; });
+  for (const l of lines) child.stdin.write((typeof l === "string" ? l : JSON.stringify(l)) + "\n");
+  const replies = () => out.split("\n").filter(Boolean).map(l => JSON.parse(l));
+  for (let i = 0; i < 50 && replies().length < count; i++) await new Promise(r => setTimeout(r, 100));
+  child.kill();
+  return { replies: replies(), stderr: err };
+}
+const keyless = () => { const { WAVLY_API_KEY: _k, WAVLY_MODE: _m, WAVLY_BASE_URL: _b, ...env } = process.env; return env; };
+const toolCall = (id, name, args) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+
+test("the MCP server answers malformed lines with JSON-RPC errors and keeps serving", async () => {
+  const { replies } = await session(keyless(), ["null", "[1,2]", "{oops", { jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 9, method: "ping" }], 4);
+  // Replies may come in any order (JSON-RPC matches them by id); the notification gets no answer
+  assert.deepEqual(replies.map(r => r.error?.code ?? "ok").sort(), [-32600, -32600, -32700, "ok"].sort());
+  assert.equal(replies.find(r => !r.error).id, 9);
+});
+
+test("the MCP server checks tool arguments against the schema and says what to fix", async () => {
+  const { replies } = await session(keyless(), [
+    toolCall(1, "wavly_check_purchase", { mandate_id: "m", item: "x", amout: 5 }),
+    toolCall(2, "wavly_get_check", {}),
+    toolCall(3, "wavly_create_mandate", { instruction: "x", approved_by: "u", items: "Hotel", max_amount: 10 }),
+    toolCall(4, "wavly_create_mandate", { instruction: "x", approved_by: "u", items: ["Hotel"], max_amount: 0.001 }),
+    toolCall(5, "wavly_check_purchase", { mandate_id: "m", item: "x", amount: Infinity }),
+    { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "wavly_get_check", arguments: "chk_1" } },
+    toolCall(7, "wavly_report_payment", { status: "paid" }),
+  ], 7);
+  const text = id => replies.find(r => r.id === id).result;
+  for (const id of [1, 2, 3, 4, 5, 6, 7]) assert.equal(text(id).isError, true, "call " + id);
+  assert.match(text(1).content[0].text, /Unknown argument amout\. This tool takes mandate_id, item, amount/);
+  assert.match(text(2).content[0].text, /check_id is required/);
+  assert.match(text(3).content[0].text, /items must be a list/);
+  assert.match(text(4).content[0].text, /at most 2 decimal places/);
+  assert.match(text(5).content[0].text, /amount must be a number|amount is required/);   // JSON has no Infinity: it arrives as null
+  assert.match(text(6).content[0].text, /arguments must be an object/);
+  assert.match(text(7).content[0].text, /check_id is required/);
+});
+
+test("a plain-http WAVLY_BASE_URL is refused: the tools are listed, every call says which setting to fix, and the key is never echoed", async () => {
+  const key = "sk_test_" + "s3cr3t".repeat(4);
+  const { replies, stderr } = await session({ ...keyless(), WAVLY_API_KEY: key, WAVLY_BASE_URL: "http://wavly.example" },
+    [{ jsonrpc: "2.0", id: 1, method: "tools/list" }, toolCall(2, "wavly_get_check", { check_id: "chk_1" })], 2);
+  assert.equal(replies[0].result.tools.length, 4);
+  assert.equal(replies[1].result.isError, true);
+  assert.match(replies[1].result.content[0].text, /https.*WAVLY_BASE_URL/);
+  assert.ok(!JSON.stringify(replies).includes(key) && !stderr.includes(key));
+});
+
+test("the JavaScript clients refuse a base URL the key could leak from", async () => {
+  const { Wavly, apiBase } = await import("../sdk/js/index.mjs");
+  for (const ok of ["https://thewavly.com", "http://localhost:3000", "http://127.0.0.1:9", "http://[::1]:8080"]) assert.ok(new Wavly("sk_test_x", { baseUrl: ok }));
+  for (const bad of ["http://thewavly.com", "thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1"]) assert.throws(() => new Wavly("sk_test_x", { baseUrl: bad }), /baseUrl/, bad);
+  assert.equal(apiBase("https://thewavly.com/"), "https://thewavly.com");
+  await assert.rejects(Wavly.inspectPaymentToken("wpt_x", { baseUrl: "http://wavly.example", fetch: async () => { throw new Error("must not be called"); } }), /https/);
+});
+
+test("the three copies of the JavaScript client are the same file", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = p => readFileSync(new URL(p, import.meta.url), "utf8");
+  const js = read("../sdk/js/index.mjs");
+  assert.equal(read("../sdk/mcp/wavly-client.mjs"), js, "sdk/mcp/wavly-client.mjs differs from sdk/js/index.mjs");
+  assert.equal(read("../sdk/guard/wavly-client.mjs"), js, "sdk/guard/wavly-client.mjs differs from sdk/js/index.mjs");
+});
+
+test("the MCP server, its package, the MCP Bundle manifest and server.json state one version and one tool list", async () => {
+  const { readFileSync } = await import("node:fs");
+  const json = p => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
+  const { SERVER_VERSION, toolsFor } = await import("../sdk/mcp/server.mjs");
+  const { VERSION } = await import("../sdk/js/index.mjs");
+  const manifest = json("../mcpb/manifest.json"), registry = json("../server.json");
+  assert.equal(SERVER_VERSION, json("../sdk/mcp/package.json").version);
+  assert.equal(manifest.version, SERVER_VERSION);
+  assert.equal(registry.version, SERVER_VERSION);
+  assert.equal(registry.packages[0].version, SERVER_VERSION);
+  assert.match(registry.packages[0].identifier, new RegExp("mcpb-" + SERVER_VERSION.replace(/\./g, "\\.") + "/thewavly-mcp-" + SERVER_VERSION.replace(/\./g, "\\.") + "\\.mcpb$"));
+  assert.equal(VERSION, json("../sdk/js/package.json").version);
+  assert.deepEqual(manifest.tools.map(t => t.name), toolsFor("watch").map(t => t.name));
+  for (const t of toolsFor("watch")) assert.equal(t.inputSchema.additionalProperties, false, t.name);
+});

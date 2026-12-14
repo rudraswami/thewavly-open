@@ -56,6 +56,48 @@ class Offline(unittest.TestCase):
         self.assertEqual(seen[0], seen[1])
 
 
+    def test_base_url_must_be_https_except_on_this_machine(self):
+        for ok in ("https://thewavly.com", "https://wavly.example/api/", "http://localhost:3000", "http://127.0.0.1:9", "http://[::1]:8080"):
+            Wavly("sk_test_x", base_url=ok)
+        for bad in ("http://thewavly.com", "thewavly.com", "ftp://thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1"):
+            with self.assertRaises(ValueError, msg=bad):
+                Wavly("sk_test_x", base_url=bad)
+        with self.assertRaises(ValueError):
+            Wavly.inspect_payment_token("wpt_x", base_url="http://thewavly.example")
+
+    def test_a_redirect_to_another_site_is_not_followed_and_the_key_stays(self):
+        import http.server
+        import threading
+        seen = []
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b"{}")
+
+            def log_message(self, *a): pass
+
+        other = http.server.HTTPServer(("127.0.0.1", 0), Other)
+
+        class Redirect(Other):
+            def do_GET(self):
+                self.send_response(302); self.send_header("Location", "http://localhost:%d/v1/health" % other.server_port); self.end_headers()
+
+        first = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+        for srv in (first, other):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            client = Wavly("sk_test_" + "x" * 32, base_url="http://127.0.0.1:%d" % first.server_port, max_retries=0)
+            with self.assertRaises(WavlyError) as caught:
+                client.health()
+            self.assertEqual(caught.exception.status, 302)
+            self.assertEqual(caught.exception.code, "redirect")
+            self.assertEqual(seen, [])
+        finally:
+            for srv in (first, other):
+                srv.shutdown(); srv.server_close()
+
+
 @unittest.skipUnless(BASE and KEY, "set WAVLY_TEST_BASE_URL and WAVLY_TEST_KEY to run against a live TheWavly instance")
 class EndToEnd(unittest.TestCase):
     def test_whole_flow(self):

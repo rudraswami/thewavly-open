@@ -28,6 +28,8 @@ claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y
 
 Then ask your agent to buy something: before it pays, it calls `wavly_check_purchase`.
 
+**Errors the agent can act on.** Every tool's arguments are checked against its input schema before anything runs. A missing, unknown or wrongly typed argument comes back as one sentence naming the argument (for example `Invalid arguments for wavly_check_purchase: amount must be above 0`), so the agent can fix the call. A setting that is wrong, such as a malformed key or a plain-http `WAVLY_BASE_URL`, does not stop the server from starting: it still lists its tools, and every call says which setting to fix. The server never writes the key to its output or logs.
+
 Tools:
 
 | Tool | What the agent does with it |
@@ -44,7 +46,7 @@ Tools:
 
 On PROCEED, the agent is also told which headers to send a store that takes TheWavly: `Wavly-Agent` and `Wavly-Payment-Token`. Such a store verifies them before it charges; see [For merchants](https://thewavly.com/developers#merchants).
 
-Amounts are in the main unit of the mandate's currency for the agent's convenience (2500 for ₹2,500, 40 for $40), and the server converts them to the smallest unit for the API. A mandate is in INR unless `wavly_create_mandate` is given another `currency`: USD, EUR, GBP, AUD, CAD, SGD or AED. The older `max_amount_rupees`, `budget_rupees` and `amount_rupees` fields still work. Set `WAVLY_BASE_URL` to point at another TheWavly deployment.
+Amounts are in the main unit of the mandate's currency for the agent's convenience (2500 for ₹2,500, 40 for $40), and the server converts them to the smallest unit for the API. A mandate is in INR unless `wavly_create_mandate` is given another `currency`: USD, EUR, GBP, AUD, CAD, SGD or AED. The older `max_amount_rupees`, `budget_rupees` and `amount_rupees` fields still work. Set `WAVLY_BASE_URL` to point at another TheWavly deployment; it must be an `https://` URL (plain `http://` is accepted only for `localhost`), so the key is never sent unencrypted.
 
 Using a test key (`sk_test_…`) is free and never moves money. Get one at [thewavly.com/app](https://thewavly.com/app?signup).
 

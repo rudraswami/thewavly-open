@@ -73,6 +73,38 @@ def _id(value: str) -> str:
     return urllib.parse.quote(str(value), safe="")
 
 
+def _api_base(base_url: str) -> str:
+    """The secret key (or a payment token) goes with every request, so a base URL must be HTTPS. Plain HTTP is allowed
+    only to this machine, for a local TheWavly in development."""
+    try:
+        u = urllib.parse.urlsplit(str(base_url))
+        host = (u.hostname or "").lower()
+    except ValueError:
+        raise ValueError("TheWavly base_url must be a full URL, such as https://thewavly.com") from None
+    if not u.scheme or not host:
+        raise ValueError("TheWavly base_url must be a full URL, such as https://thewavly.com")
+    local = host in ("localhost", "::1") or (host.startswith("127.") and host.replace(".", "").isdigit())
+    if u.scheme != "https" and not (u.scheme == "http" and local):
+        raise ValueError("TheWavly base_url must use https (plain http only for localhost), so the secret key is never sent unencrypted")
+    if u.username or u.password or u.query or u.fragment:
+        raise ValueError("TheWavly base_url must not contain a user name, password, query or fragment")
+    return str(base_url).rstrip("/")
+
+
+class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib's default handler follows a redirect to any site and sends the Authorization header along. A redirect is
+    followed only within the same scheme, host and port; any other is refused, so the secret key never leaves."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, newurl))
+        if (old.scheme, old.netloc) != (new.scheme, new.netloc):
+            return None  # not followed: the 3xx answer is raised as an HTTPError
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SameOriginRedirects())
+
+
 class _Resource:
     def __init__(self, client: "Wavly"):
         self._c = client
@@ -382,8 +414,8 @@ class Wavly:
         if agent is not None and (not isinstance(agent, dict) or not agent.get("id")):
             raise ValueError('agent must be {"id": handle_or_id, "private_key": jwk}')
         self.agent = agent
-        self.api_key, self.base_url, self.timeout, self.max_retries = api_key, base_url.rstrip("/"), timeout, max_retries
-        self._open = opener or urllib.request.urlopen
+        self.api_key, self.base_url, self.timeout, self.max_retries = api_key, _api_base(base_url), timeout, max_retries
+        self._open = opener or _opener.open
         r = self.request
         self.mandates = _Mandates(self)
         self.checks = _Checks(self)
@@ -435,6 +467,8 @@ class Wavly:
                     raw = res.read()
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as e:
+                if 300 <= e.code < 400:
+                    raise WavlyError(e.code, {"error": {"code": "redirect", "message": "TheWavly answered with a redirect that was not followed, so the key was not sent on. Check base_url (%s)." % self.base_url}}) from None
                 raw = e.read()
                 try:
                     parsed = json.loads(raw) if raw else None
@@ -595,14 +629,18 @@ class Wavly:
     # ---- for payment providers, who need no TheWavly key: the token is the permission ---------------------------------
     @staticmethod
     def _public(path: str, body: JSON, base_url: str, opener: Optional[Callable[..., Any]] = None) -> JSON:
-        req = urllib.request.Request(base_url.rstrip("/") + path, data=json.dumps(body).encode(), method="POST",
+        req = urllib.request.Request(_api_base(base_url) + path, data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "User-Agent": "wavly-python/" + __version__})
         try:
-            with (opener or urllib.request.urlopen)(req, timeout=15) as res:
+            with (opener or _opener.open)(req, timeout=15) as res:
                 return json.loads(res.read())
         except urllib.error.HTTPError as e:
             raw = e.read()
-            raise WavlyError(e.code, json.loads(raw) if raw else None) from None
+            try:
+                parsed = json.loads(raw) if raw else None
+            except ValueError:
+                parsed = None
+            raise WavlyError(e.code, parsed) from None
 
     @staticmethod
     def inspect_payment_token(token: str, base_url: str = DEFAULT_BASE_URL, opener: Optional[Callable[..., Any]] = None) -> JSON:

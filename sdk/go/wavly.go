@@ -113,8 +113,28 @@ func New(apiKey string, opts ...Option) (*Client, error) {
 	for _, o := range opts {
 		o(c)
 	}
+	if err := checkBaseURL(c.baseURL); err != nil {
+		return nil, err
+	}
 	c.Mandates, c.Checks, c.Approvals, c.Disputes, c.Registry = &MandatesService{c}, &ChecksService{c}, &ApprovalsService{c}, &DisputesService{c}, &RegistryService{c}
 	return c, nil
+}
+
+// checkBaseURL refuses a base URL the secret key could leak from: it must be HTTPS, or plain HTTP to this machine only.
+func checkBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return errors.New("wavly: the base URL must be a full URL, such as https://thewavly.com")
+	}
+	host := u.Hostname()
+	local := host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
+	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		return errors.New("wavly: the base URL must use https (plain http only for localhost), so the secret key is never sent unencrypted")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("wavly: the base URL must not contain a user name, password, query or fragment")
+	}
+	return nil
 }
 
 func newIdempotencyKey() string {
