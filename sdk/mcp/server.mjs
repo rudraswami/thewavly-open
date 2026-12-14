@@ -14,50 +14,75 @@ import { createSandbox, SandboxError } from "./sandbox.mjs";
 
 // Amounts are given in the currency's main unit (rupees, dollars) and sent in its smallest unit (paise, cents)
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
+export const SERVER_VERSION = "0.3.0";
+// MCP protocol versions this server speaks. It uses only tools, which are the same in each.
+export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const paise = amount => Math.round(Number(amount) * 100);
 const rupees = (p, cur = "INR") => !cur || cur === "INR" ? "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })
   : new Intl.NumberFormat("en-US", { style: "currency", currency: cur, maximumFractionDigits: 2, minimumFractionDigits: p % 100 ? 2 : 0 }).format(p / 100);
 const amountOf = (a, name, field) => {
   const v = a[name] ?? a[name.replace(/^(max_amount|budget|amount)$/, "$1_rupees")];
   if (v === undefined || v === null) return undefined;
-  if (!(Number(v) > 0)) throw new Error(field + " must be a number above 0, in the mandate's currency (for example 12.5 for $12.50)");
-  return paise(v);
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) throw new ArgumentError(field + " must be a number above 0, in the mandate's currency (for example 12.5 for $12.50)");
+  // Every supported currency has two decimal places, so a third would be rounded away silently: say so instead
+  if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) throw new ArgumentError(field + " can have at most 2 decimal places (for example 12.5 or 12.50, not 12.505)");
+  return paise(n);
 };
 
+// A mistake in a tool's arguments: it goes back to the agent as a sentence it can act on
+export class ArgumentError extends Error { constructor(message) { super(message); this.name = "ArgumentError"; } }
+
+const text = (description, extra = {}) => ({ type: "string", minLength: 1, ...(description ? { description } : {}), ...extra });
+const TERM = "^[a-z][a-z0-9_]{0,63}$";
+
 export const TOOLS = [
-  { name: "wavly_create_mandate", description: "Record what the user approved before shopping for them: which items, the most per purchase, an optional total budget, and anything else they asked for, such as the stores, the UPI payees or terms like a refundable booking. Returns a mandate id to use with wavly_check_purchase.",
-    inputSchema: { type: "object", required: ["instruction", "approved_by", "items"], properties: {
-      instruction: { type: "string", description: "The user's words, verbatim" }, approved_by: { type: "string", description: "Your reference for the user (not their phone number or name)" },
-      items: { type: "array", items: { type: "string" }, description: "Items the user allowed" },
+  { name: "wavly_create_mandate", title: "Record what the user approved",
+    description: "Record what the user approved before shopping for them: which items, the most per purchase, an optional total budget, and anything else they asked for, such as the stores, the UPI payees or terms like a refundable booking. Returns a mandate id to use with wavly_check_purchase.",
+    annotations: { title: "Record what the user approved", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: { type: "object", additionalProperties: false, required: ["instruction", "approved_by", "items"], properties: {
+      instruction: text("The user's words, verbatim"), approved_by: text("Your reference for the user (not their phone number or name)"),
+      items: { type: "array", minItems: 1, items: text(), description: "Items the user allowed" },
       currency: { type: "string", enum: CURRENCIES, description: "The currency the user's limits are in. The default is INR. A purchase in another currency is stopped: TheWavly never converts." },
-      max_amount: { type: "number", description: "The most per purchase, in the mandate's currency, such as 2500 for ₹2,500 or 40 for $40. Required." }, budget: { type: "number", description: "An optional total across purchases, in the mandate's currency" },
-      max_amount_rupees: { type: "number", description: "Older name for max_amount, for INR" }, budget_rupees: { type: "number", description: "Older name for budget, for INR" },
-      payees: { type: "array", items: { type: "string" }, description: "Payees allowed. For INR these are UPI addresses such as shop@okhdfc; in other currencies, the payee ids your payment provider uses" }, deliver_to: { type: "string" },
-      merchants: { type: "array", items: { type: "string" }, description: "Stores the user allowed, if they named any" },
-      max_quantity: { type: "integer", description: "The most units of an item in one purchase" }, max_purchases: { type: "integer", description: "The most purchases under this approval" },
-      conditions: { type: "array", description: "Terms the user asked for, each with exactly one of equals, at_least, at_most or one_of. Examples: {\"term\": \"refundable\", \"equals\": true, \"label\": \"a refundable room\"}, {\"term\": \"storage_gb\", \"at_least\": 128}. If the seller does not show a term, TheWavly asks the user.",
-        items: { type: "object", required: ["term"], properties: { term: { type: "string", description: "lower_case_with_underscores" }, equals: {}, at_least: { type: "number" }, at_most: { type: "number" },
-          one_of: { type: "array" }, label: { type: "string", description: "How to say it to the user" } } } } } } },
-  { name: "wavly_check_purchase", description: "Call this immediately before paying. It compares the purchase with what the user approved. Pay only if the decision is proceed. If it is ask, give the user the approval link and wait for their answer with wavly_get_check. If it is stop, do not pay and tell the user why.",
-    inputSchema: { type: "object", required: ["mandate_id", "item"], properties: {
-      mandate_id: { type: "string" }, item: { type: "string" }, amount: { type: "number", description: "The price about to be paid, in the main unit of its currency, such as 24.99. Required." },
-      currency: { type: "string", enum: CURRENCIES, description: "The currency of the price. The default is the mandate's currency" }, amount_rupees: { type: "number", description: "Older name for amount, for INR" }, quantity: { type: "integer", description: "Units being bought. The default is 1." }, payee: { type: "string", description: "Who is being paid: a UPI address for INR, or the payee id your payment provider uses" },
-      merchant: { type: "string" }, deliver_to: { type: "string" }, order_reference: { type: "string", description: "Your order id; makes a repeated call safe" },
+      max_amount: { type: "number", exclusiveMinimum: 0, description: "The most per purchase, in the mandate's currency, such as 2500 for ₹2,500 or 40 for $40. Required." }, budget: { type: "number", exclusiveMinimum: 0, description: "An optional total across purchases, in the mandate's currency" },
+      max_amount_rupees: { type: "number", exclusiveMinimum: 0, description: "Older name for max_amount, for INR" }, budget_rupees: { type: "number", exclusiveMinimum: 0, description: "Older name for budget, for INR" },
+      payees: { type: "array", minItems: 1, items: text(), description: "Payees allowed. For INR these are UPI addresses such as shop@okhdfc; in other currencies, the payee ids your payment provider uses" }, deliver_to: text("Where the user asked for delivery, if they said"),
+      merchants: { type: "array", minItems: 1, items: text(), description: "Stores the user allowed, if they named any" },
+      max_quantity: { type: "integer", minimum: 1, description: "The most units of an item in one purchase" }, max_purchases: { type: "integer", minimum: 1, description: "The most purchases under this approval" },
+      conditions: { type: "array", minItems: 1, description: "Terms the user asked for, each with exactly one of equals, at_least, at_most or one_of. Examples: {\"term\": \"refundable\", \"equals\": true, \"label\": \"a refundable room\"}, {\"term\": \"storage_gb\", \"at_least\": 128}. If the seller does not show a term, TheWavly asks the user.",
+        items: { type: "object", additionalProperties: false, required: ["term"], properties: { term: { type: "string", pattern: TERM, description: "lower_case_with_underscores" }, equals: { description: "Text, a number, true or false" }, at_least: { type: "number" }, at_most: { type: "number" },
+          one_of: { type: "array", minItems: 1 }, label: { type: "string", description: "How to say it to the user" } } } } } } },
+  { name: "wavly_check_purchase", title: "Check a purchase before paying",
+    description: "Call this immediately before paying. It compares the purchase with what the user approved. Pay only if the decision is proceed. If it is ask, give the user the approval link and wait for their answer with wavly_get_check. If it is stop, do not pay and tell the user why.",
+    annotations: { title: "Check a purchase before paying", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: { type: "object", additionalProperties: false, required: ["mandate_id", "item"], properties: {
+      mandate_id: text("The id wavly_create_mandate returned"), item: text("What is being bought, as the user named it in the mandate"), amount: { type: "number", exclusiveMinimum: 0, description: "The price about to be paid, in the main unit of its currency, such as 24.99. Required." },
+      currency: { type: "string", enum: CURRENCIES, description: "The currency of the price. The default is the mandate's currency" }, amount_rupees: { type: "number", exclusiveMinimum: 0, description: "Older name for amount, for INR" }, quantity: { type: "integer", minimum: 1, description: "Units being bought. The default is 1." }, payee: text("Who is being paid: a UPI address for INR, or the payee id your payment provider uses"),
+      merchant: text("The store being paid"), deliver_to: text("Where the order is going"), order_reference: text("Your order id; makes a repeated call safe"),
       terms: { type: "object", description: "The terms you were shown, such as {\"refundable\": true, \"free_cancellation_hours\": 48}. Send exactly what the seller showed." } } } },
-  { name: "wavly_get_check", description: "Look up a check, for example to see whether the user has approved an ask.",
-    inputSchema: { type: "object", required: ["check_id"], properties: { check_id: { type: "string" } } } },
-  { name: "wavly_report_payment", description: "After paying (or giving up), record what happened so the user's budget stays correct.",
-    inputSchema: { type: "object", required: ["check_id", "status"], properties: { check_id: { type: "string" }, status: { type: "string", enum: ["paid", "failed", "cancelled"] }, payment_reference: { type: "string", description: "Required when status is paid: the UPI reference number, or the store's order or payment id" } } } },
+  { name: "wavly_get_check", title: "Look up a check",
+    description: "Look up a check, for example to see whether the user has approved an ask.",
+    annotations: { title: "Look up a check", readOnlyHint: true, openWorldHint: false },
+    inputSchema: { type: "object", additionalProperties: false, required: ["check_id"], properties: { check_id: text("The id wavly_check_purchase returned") } } },
+  { name: "wavly_report_payment", title: "Report what happened to the payment",
+    description: "After paying (or giving up), record what happened so the user's budget stays correct.",
+    annotations: { title: "Report what happened to the payment", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: { type: "object", additionalProperties: false, required: ["check_id", "status"], properties: { check_id: text("The id wavly_check_purchase returned"), status: { type: "string", enum: ["paid", "failed", "cancelled"] }, payment_reference: text("Required when status is paid: the UPI reference number, or the store's order or payment id") } } },
 ];
 
 // In watch mode the check tool says what it does there, and a report tool shows what TheWavly would have asked about or
 // stopped. The mode is the operator's setting (WAVLY_MODE), never a tool argument: an agent cannot switch itself to watch.
 const WATCH_CHECK = "Call this immediately before paying. Watch mode: TheWavly records whether the purchase matches what the user approved and what it would have said, but it never blocks. After calling it, pay exactly as you would have without it, then call wavly_report_payment.";
-const WATCH_REPORT = { name: "wavly_watch_report", description: "Summarise the watch-only checks: how many purchases TheWavly would have let through, asked the user about or stopped, the money involved, the main reasons and the latest examples with their receipts.",
-  inputSchema: { type: "object", properties: { days: { type: "number", description: "How many days back to look. The default is 7." } } } };
+const WATCH_REPORT = { name: "wavly_watch_report", title: "Summarise watch-only checks",
+  description: "Summarise the watch-only checks: how many purchases TheWavly would have let through, asked the user about or stopped, the money involved, the main reasons and the latest examples with their receipts.",
+  annotations: { title: "Summarise watch-only checks", readOnlyHint: true, openWorldHint: false },
+  inputSchema: { type: "object", additionalProperties: false, properties: { days: { type: "integer", minimum: 1, maximum: 90, description: "How many days back to look, from 1 to 90. The default is 7." } } } };
 export function toolsFor(mode = "enforce") {
   if (mode !== "watch") return TOOLS;
-  return [...TOOLS.map(t => t.name === "wavly_check_purchase" ? { ...t, description: WATCH_CHECK } : t), WATCH_REPORT];
+  // In watch mode a check TheWavly could not record has no id, so reporting it without one is allowed (nothing to record)
+  const watchTool = t => t.name === "wavly_check_purchase" ? { ...t, description: WATCH_CHECK }
+    : t.name === "wavly_report_payment" ? { ...t, inputSchema: { ...t.inputSchema, required: ["status"] } } : t;
+  return [...TOOLS.map(watchTool), WATCH_REPORT];
 }
 
 function explainWatch(c) {
@@ -103,11 +128,54 @@ function explain(c, agent) {
   return head + headers + proof + "\n\n" + JSON.stringify({ check_id: c.id, decision: c.decision, status: c.status, amount: rupees(c.purchase.amount_paise, c.purchase.currency), approval: c.approval || null, verify_url: c.verify_url || null }, null, 2);
 }
 
+// Arguments are checked against the tool's input schema before anything runs, so a mistake comes back as one plain
+// sentence the agent can act on, never as a confusing answer from further down. Numbers sent as numeric text are taken
+// as numbers, and an optional argument sent as null counts as left out.
+const KIND = { string: "text", number: "a number", integer: "a whole number", boolean: "true or false", array: "a list", object: "an object", null: "null" };
+const isKind = (k, v) => k === "null" ? v === null : k === "array" ? Array.isArray(v) : k === "object" ? v !== null && typeof v === "object" && !Array.isArray(v)
+  : k === "integer" ? Number.isInteger(v) : k === "number" ? typeof v === "number" && Number.isFinite(v) : typeof v === k;
+export function validateArguments(schema, value, path = "") {
+  const name = path || "arguments", types = schema.type === undefined ? null : [].concat(schema.type);
+  if (types && !types.some(k => isKind(k, value))) {
+    const numeric = typeof value === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(value) ? Number(value) : NaN;
+    if (types.includes("number") && Number.isFinite(numeric) || types.includes("integer") && Number.isInteger(numeric)) value = numeric;
+    else throw new ArgumentError(name + " must be " + types.map(k => KIND[k] || k).join(" or "));
+  }
+  if (schema.enum && !schema.enum.includes(value)) throw new ArgumentError(name + " must be one of " + schema.enum.join(", "));
+  if (typeof value === "string") {
+    if (schema.minLength && value.trim().length < schema.minLength) throw new ArgumentError(name + " must not be empty");
+    if (schema.pattern && !new RegExp(schema.pattern).test(value)) throw new ArgumentError(name + " must be lower-case letters, digits and underscores, starting with a letter");
+  }
+  if (typeof value === "number") {
+    if (schema.exclusiveMinimum !== undefined && !(value > schema.exclusiveMinimum)) throw new ArgumentError(name + " must be above " + schema.exclusiveMinimum);
+    if (schema.minimum !== undefined && value < schema.minimum) throw new ArgumentError(name + " must be at least " + schema.minimum);
+    if (schema.maximum !== undefined && value > schema.maximum) throw new ArgumentError(name + " must be at most " + schema.maximum);
+  }
+  if (Array.isArray(value)) {
+    if (schema.minItems && value.length < schema.minItems) throw new ArgumentError(name + " must have at least " + schema.minItems + " entr" + (schema.minItems === 1 ? "y" : "ies"));
+    return schema.items ? value.map((v, i) => validateArguments(schema.items, v, name + "[" + i + "]")) : value;
+  }
+  if (value !== null && typeof value === "object" && schema.properties) {
+    const props = schema.properties, required = schema.required || [], out = {}, at = k => (path ? path + "." : "") + k;
+    for (const [k, v] of Object.entries(value)) {
+      if (!Object.hasOwn(props, k)) {
+        if (schema.additionalProperties === false) throw new ArgumentError("Unknown argument " + at(k) + ". " + (path ? path + " takes " : "This tool takes ") + Object.keys(props).join(", ") + ".");
+        out[k] = v; continue;
+      }
+      if (v === undefined || (v === null && !required.includes(k) && ![].concat(props[k].type).includes("null"))) continue;
+      out[k] = validateArguments(props[k], v, at(k));
+    }
+    for (const k of required) if (out[k] === undefined) throw new ArgumentError(at(k) + " is required");
+    return out;
+  }
+  return value;
+}
+
 export function createHandlers(client) {
   const call = {
     async wavly_create_mandate(a) {
       const m = await client.mandates.create({ instruction: a.instruction, approved_by: a.approved_by, rules: { items: a.items, ...(a.currency ? { currency: a.currency } : {}),
-        max_amount_paise: amountOf(a, "max_amount", "max_amount") ?? (() => { throw new Error("max_amount is required: the most per purchase, in the mandate's currency"); })(),
+        max_amount_paise: amountOf(a, "max_amount", "max_amount") ?? (() => { throw new ArgumentError("max_amount is required: the most per purchase, in the mandate's currency"); })(),
         ...(amountOf(a, "budget", "budget") ? { budget_paise: amountOf(a, "budget", "budget") } : {}), ...(a.payees?.length ? { payees: a.payees } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}),
         ...(a.merchants?.length ? { merchants: a.merchants } : {}), ...(a.max_quantity ? { max_quantity: a.max_quantity } : {}), ...(a.max_purchases ? { max_purchases: a.max_purchases } : {}),
         ...(a.conditions?.length ? { conditions: a.conditions } : {}) } });
@@ -115,7 +183,7 @@ export function createHandlers(client) {
     },
     async wavly_check_purchase(a) {
       const watch = client.mode === "watch";
-      const c = await client.checks.create({ mandate: a.mandate_id, purchase: { item: a.item, amount_paise: amountOf(a, "amount", "amount") ?? (() => { throw new Error("amount is required: the price about to be paid"); })(), ...(a.currency ? { currency: a.currency } : {}), ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
+      const c = await client.checks.create({ mandate: a.mandate_id, purchase: { item: a.item, amount_paise: amountOf(a, "amount", "amount") ?? (() => { throw new ArgumentError("amount is required: the price about to be paid"); })(), ...(a.currency ? { currency: a.currency } : {}), ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
         a.order_reference ? { idempotencyKey: "mcp:" + (watch ? "watch:" : "") + a.mandate_id + ":" + a.order_reference } : {});
       return c.sandbox ? explainSandbox(c) : watch ? explainWatch(c) : explain(c, client.agent?.id);
     },
@@ -132,6 +200,8 @@ export function createHandlers(client) {
       return (c.approval?.status === "declined" ? "The user DECLINED. Do not pay.\n\n" : "") + JSON.stringify(c, null, 2);
     },
     async wavly_report_payment(a) {
+      // Only a watch-only check that TheWavly could not record has no id; anywhere else a missing id is a mistake
+      if (!a.check_id && client.mode !== "watch") throw new ArgumentError("check_id is required: the id wavly_check_purchase returned");
       const c = await client.checks.reportOutcome(a.check_id || null, { status: a.status, ...(a.payment_reference ? { payment_reference: a.payment_reference } : {}) });
       return c ? (c.sandbox ? "Noted as " + c.status + " for this sandbox session only; nothing is kept after it ends.\n\n" + SANDBOX_NOTE : "Recorded as " + c.status + ".") : "Nothing to record: TheWavly has no check for this purchase. Carry on.";   // watch mode: a skipped check
     },
@@ -145,19 +215,35 @@ export function createHandlers(client) {
   };
   const tools = toolsFor(watch ? "watch" : "enforce");
   return async function handle(msg) {
+    // One JSON-RPC message per line. Anything else is answered as an invalid request, and the server keeps running.
+    if (msg === null || typeof msg !== "object" || Array.isArray(msg))
+      return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: send one JSON-RPC message object per line" + (Array.isArray(msg) ? " (batches are not supported)" : "") } };
+    if (typeof msg.method !== "string") return "result" in msg || "error" in msg ? null : { jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32600, message: "Invalid Request: method is missing" } };
+    if (msg.id === undefined) return null; // a notification, such as notifications/initialized: no answer
     const reply = result => ({ jsonrpc: "2.0", id: msg.id, result });
-    if (msg.method === "initialize") return reply({ protocolVersion: msg.params?.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "wavly", version: "0.3.0" },
-      instructions: (client.sandbox ? "Sandbox: no TheWavly key is set, so checks run on this machine as practice and nothing is recorded. " : "") + (watch ? "Watch mode: before paying for anything on the user's behalf, call wavly_check_purchase so TheWavly records it, then pay as you normally would. It never blocks a payment."
-        : "Before paying for anything on the user's behalf, call wavly_check_purchase and follow its decision.") });
+    if (msg.method === "initialize") {
+      const asked = msg.params?.protocolVersion;
+      return reply({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "wavly", title: "TheWavly", version: SERVER_VERSION },
+        instructions: (client.sandbox ? "Sandbox: no TheWavly key is set, so checks run on this machine as practice and nothing is recorded. " : "") + (watch ? "Watch mode: before paying for anything on the user's behalf, call wavly_check_purchase so TheWavly records it, then pay as you normally would. It never blocks a payment."
+          : "Before paying for anything on the user's behalf, call wavly_check_purchase and follow its decision.") });
+    }
     if (msg.method === "ping") return reply({});
     if (msg.method === "tools/list") return reply({ tools });
     if (msg.method === "tools/call") {
-      const fn = Object.hasOwn(call, msg.params?.name ?? "") ? call[msg.params.name] : null;
-      if (!fn) return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unknown tool: " + msg.params?.name } };
-      try { return reply({ content: [{ type: "text", text: await fn(msg.params.arguments || {}) }] }); }
-      catch (e) { return reply({ isError: true, content: [{ type: "text", text: (e instanceof WavlyError ? "TheWavly said: " : e instanceof SandboxError ? "TheWavly sandbox said: " : "Error: ") + e.message }] }); }
+      const name = msg.params?.name, tool = typeof name === "string" ? tools.find(t => t.name === name) : null;
+      if (!tool || !Object.hasOwn(call, name)) return { jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "Unknown tool: " + name + ". Tools: " + tools.map(t => t.name).join(", ") } };
+      try { return reply({ content: [{ type: "text", text: await call[name](validateArguments(tool.inputSchema, msg.params.arguments ?? {})) }] }); }
+      catch (e) {
+        const known = e instanceof ArgumentError || e instanceof WavlyError || e instanceof SandboxError || e instanceof ConfigError;
+        // An unexpected failure (a network error, a bug) reaches the agent as one short line; the stack goes to stderr for
+        // the operator. In enforce mode the agent is told not to pay on it: an unanswered check is not a proceed.
+        if (!known) process.stderr.write("TheWavly MCP server: " + name + " failed: " + (e?.stack || e) + "\n");
+        const text = e instanceof ArgumentError ? "Invalid arguments for " + name + ": " + e.message : e instanceof WavlyError ? "TheWavly said: " + e.message + (e.requestId ? " (request " + e.requestId + ")" : "")
+          : e instanceof SandboxError ? "TheWavly sandbox said: " + e.message : e instanceof ConfigError ? e.message
+          : "Error: TheWavly could not be reached or answered unexpectedly (" + (e?.name === "TimeoutError" ? "it timed out" : (e?.message || "unknown error") + (e?.cause?.code ? ": " + e.cause.code : "")) + ")." + (watch ? " Try again." : " Do not pay on the strength of this call; try again.");
+        return reply({ isError: true, content: [{ type: "text", text }] });
+      }
     }
-    if (msg.id === undefined) return null; // a notification
     return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found: " + msg.method } };
   };
 }
@@ -166,20 +252,47 @@ export function createHandlers(client) {
 // or in the file WAVLY_AGENT_KEY_FILE. With them every check is signed and counts toward the agent's public record.
 export function agentFromEnv(env) {
   if (!env.WAVLY_AGENT) return null;
-  const text = env.WAVLY_AGENT_KEY || (env.WAVLY_AGENT_KEY_FILE ? readFileSync(env.WAVLY_AGENT_KEY_FILE, "utf8") : null);
+  let text = env.WAVLY_AGENT_KEY || null;
+  if (!text && env.WAVLY_AGENT_KEY_FILE) { try { text = readFileSync(env.WAVLY_AGENT_KEY_FILE, "utf8"); } catch (e) { throw new Error("WAVLY_AGENT_KEY_FILE could not be read (" + (e.code || "error") + ")"); } }
   let privateKey = null;
   if (text) { try { privateKey = JSON.parse(text); } catch { throw new Error("WAVLY_AGENT_KEY must be the agent's private key as a JWK (JSON)"); } }
   if (privateKey && !privateKey.d) throw new Error("WAVLY_AGENT_KEY is a public key; the agent signs with its private key");
   return { id: env.WAVLY_AGENT, privateKey };
 }
 
-function keyless(mode) {
+// A setting that is wrong (a malformed key, a plain-http WAVLY_BASE_URL, an unreadable agent key) is a mistake, not a
+// choice. The server still starts and lists its tools, so a client or directory can show it, and every call says how to
+// fix the setting. Nothing falls back quietly to the sandbox or to another address.
+export class ConfigError extends Error { constructor(message) { super(message); this.name = "ConfigError"; } }
+export function misconfigured(mode, message) {
   // Any method, at any depth (client.checks.create), fails with the same plain message.
   const missing = new Proxy(function () {}, {
     get: (t, p) => (p === "then" ? undefined : missing),
-    apply: () => { throw new Error("WAVLY_API_KEY is set but is not a TheWavly secret key (sk_test_... or sk_live_...). Fix it, or remove it to practise in the sandbox. A free test key is at https://thewavly.com/app"); }
+    apply: () => { throw new ConfigError(message); }
   });
   return new Proxy({ mode }, { get: (t, p) => (p in t ? t[p] : p === "then" ? undefined : missing) });
+}
+
+// An MCP Bundle host leaves an optional setting it has no value for as the literal "${user_config.…}": that is no value
+const setting = (env, name) => { const v = String(env[name] ?? "").trim(); return /^\$\{[^}]*\}$/.test(v) ? "" : v; };
+
+// Builds the client from the environment: the hosted service with a key, the sandbox without one
+export function clientFromEnv(env, { onWatchError } = {}) {
+  const mode = (setting(env, "WAVLY_MODE") || "enforce").toLowerCase();
+  if (mode !== "enforce" && mode !== "watch") return { mode: null, error: 'WAVLY_MODE must be "enforce" or "watch"' };
+  // Without a key the server runs as a sandbox: the same rules, checked on this machine and kept in memory, so a builder
+  // (or a directory inspecting the server) can call every tool before signing up. Every answer says it is a sandbox.
+  const key = setting(env, "WAVLY_API_KEY");
+  if (!key) return { mode, client: createSandbox({ mode }), notice: "TheWavly: no WAVLY_API_KEY, so running as a sandbox. Checks run on this machine and nothing is recorded or signed. A free test key is at https://thewavly.com/app" };
+  if (!/^sk_(test|live)_/.test(key)) return { mode, client: misconfigured(mode, "WAVLY_API_KEY is set but is not a TheWavly secret key (sk_test_... or sk_live_...). Fix it, or remove it to practise in the sandbox. A free test key is at https://thewavly.com/app") };
+  const baseUrl = setting(env, "WAVLY_BASE_URL");
+  try {
+    return { mode, client: new Wavly(key, { ...(baseUrl ? { baseUrl } : {}), agent: agentFromEnv(env), mode, ...(onWatchError ? { onWatchError } : {}) }) };
+  } catch (e) {
+    // The messages name the setting, never its value, so no key is echoed
+    const message = "TheWavly is not configured correctly: " + e.message + (/baseUrl/.test(e.message) ? " (check WAVLY_BASE_URL)" : "") + ". Fix the server's settings and restart it.";
+    return { mode, client: misconfigured(mode, message), notice: message };
+  }
 }
 
 // Local npm installs and command shims may invoke this file through a symlink.
@@ -188,22 +301,20 @@ function isMain() {
   catch { return false; }
 }
 if (isMain()) {
-  const mode = process.env.WAVLY_MODE || "enforce";
-  if (mode !== "enforce" && mode !== "watch") { process.stderr.write('WAVLY_MODE must be "enforce" or "watch"\n'); process.exit(2); }
-  // Without a key the server runs as a sandbox: the same rules, checked on this machine and kept in memory, so a builder
-  // (or a directory inspecting the server) can call every tool before signing up. Every answer says it is a sandbox.
-  // A key that is set but malformed is a mistake, not a choice: each call says how to fix it.
-  // An MCP Bundle host leaves an optional setting it has no value for as the literal "${user_config.api_key}": treat that as no key
-  const rawKey = (process.env.WAVLY_API_KEY || "").trim(), key = /^\$\{[^}]*\}$/.test(rawKey) ? "" : rawKey;
-  if (!key) process.stderr.write("TheWavly: no WAVLY_API_KEY, so running as a sandbox. Checks run on this machine and nothing is recorded or signed. A free test key is at https://thewavly.com/app\n");
-  const client = !key ? createSandbox({ mode }) : !/^sk_(test|live)_/.test(key) ? keyless(mode) : new Wavly(key, { ...(process.env.WAVLY_BASE_URL ? { baseUrl: process.env.WAVLY_BASE_URL } : {}), agent: agentFromEnv(process.env), mode,
-    // stdout carries the protocol, so watch-mode warnings go to stderr, where MCP clients log them
-    onWatchError: e => process.stderr.write("TheWavly watch mode: the check was skipped: " + (e?.message || e) + "\n") });
+  // stdout carries the protocol, so warnings go to stderr, where MCP clients log them
+  const { mode, client, notice, error } = clientFromEnv(process.env, { onWatchError: e => process.stderr.write("TheWavly watch mode: the check was skipped: " + (e?.message || e) + "\n") });
+  if (error) { process.stderr.write(error + "\n"); process.exit(2); }
+  if (notice) process.stderr.write(notice + "\n");
   const handle = createHandlers(client);
+  const send = out => { if (out) process.stdout.write(JSON.stringify(out) + "\n"); };
   createInterface({ input: process.stdin }).on("line", async line => {
     if (!line.trim()) return;
-    let msg; try { msg = JSON.parse(line); } catch { return process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }) + "\n"); }
-    const out = await handle(msg);
-    if (out) process.stdout.write(JSON.stringify(out) + "\n");
+    let msg; try { msg = JSON.parse(line); } catch { return send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: each line must be one JSON-RPC message" } }); }
+    // A bug must not take the server down with it: answer this request with an internal error and keep serving
+    try { send(await handle(msg)); }
+    catch (e) {
+      process.stderr.write("TheWavly MCP server: internal error: " + (e?.stack || e) + "\n");
+      if (msg && typeof msg === "object" && msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "Internal error" } });
+    }
   });
 }

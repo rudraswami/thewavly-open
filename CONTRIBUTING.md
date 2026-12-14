@@ -24,6 +24,15 @@ Open an issue with a public link: a news report, a public bug, or a post by the 
 
 ## SDKs, the MCP server and the verifier
 
-Keep them free of dependencies. Run `node --test tests/*.test.mjs` and `python -m unittest discover -s sdk/python/tests` before opening a pull request.
+Keep them free of dependencies. Before opening a pull request, run the same tests as CI:
+
+```bash
+node --test tests/*.test.mjs
+python -m unittest discover -s sdk/python/tests
+(cd sdk/go && go test ./...)
+(cd sdk/java && javac -d /tmp/j src/main/java/io/github/rudraswami/thewavly/Wavly.java src/test/java/io/github/rudraswami/thewavly/WavlyTest.java && java -cp /tmp/j io.github.rudraswami.thewavly.WavlyTest)
+```
+
+`sdk/js/index.mjs`, `sdk/mcp/wavly-client.mjs` and `sdk/guard/wavly-client.mjs` are the same file, copied so each package has no dependencies. Change `sdk/js/index.mjs` and copy it to the other two; a test fails if they differ.
 
 By contributing, you agree that your contribution is licensed under Apache-2.0.

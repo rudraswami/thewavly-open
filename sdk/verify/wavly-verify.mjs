@@ -98,12 +98,26 @@ export function verifyPack(pack, keys = pack.keys) {
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const [file, flag, jwksFrom] = process.argv.slice(2);
   if (!file || (flag !== undefined && (flag !== "--jwks" || !jwksFrom))) { console.error("Usage: node wavly-verify.mjs <evidence-pack.json> [--jwks <jwks.json or https URL>]"); process.exit(2); }
-  const pack = JSON.parse(readFileSync(file, "utf8"));
+  const fail = message => { console.error(message); process.exit(2); };
+  const readJson = (path, what) => {
+    let raw; try { raw = readFileSync(path, "utf8"); } catch (e) { fail("Cannot read the " + what + " " + path + " (" + (e.code || e.message) + ")"); }
+    try { return JSON.parse(raw); } catch { fail("The " + what + " " + path + " is not JSON"); }
+  };
+  const pack = readJson(file, "evidence pack");
   // Keys inside the pack prove only that the pack was not changed after someone signed it. Anyone can make a pack with
   // their own keys and any organisation's name, so who signed it needs keys from the organisation itself.
   const pinned = flag === "--jwks";
-  const jwks = !pinned ? null : /^https:\/\//.test(jwksFrom) ? await (await fetch(jwksFrom)).json() : JSON.parse(readFileSync(jwksFrom, "utf8"));
-  const keys = pinned ? (jwks.keys || jwks) : pack.keys;
+  if (pinned && /^http:\/\//i.test(jwksFrom)) fail("Fetch the keys over https, not http: keys fetched over plain http could have been swapped on the way");
+  let jwks = null;
+  if (pinned && /^https:\/\//i.test(jwksFrom)) {
+    try {
+      const res = await fetch(jwksFrom, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+      if (!res.ok) fail("Fetching the keys from " + jwksFrom + " failed with HTTP " + res.status);
+      jwks = await res.json();
+    } catch (e) { fail("Could not fetch the keys from " + jwksFrom + ": " + (e.name === "TimeoutError" ? "timed out after 15 seconds" : e.message)); }
+  } else if (pinned) jwks = readJson(jwksFrom, "keys file");
+  const keys = pinned ? (Array.isArray(jwks?.keys) ? jwks.keys : jwks) : pack.keys;
+  if (!Array.isArray(keys)) fail(pinned ? "The keys must be a JWKS: an object with a keys list, or a list of keys" : "The evidence pack carries no keys list; pass the organisation's keys with --jwks");
   const out = verifyPack(pack, keys);
   for (const r of out.results) console.log((r.ok ? "✓ " : "✗ ") + r.name + (r.note ? "  " + r.note : ""));
   if (!out.ok) { console.log("\nSomething does not verify."); process.exit(1); }

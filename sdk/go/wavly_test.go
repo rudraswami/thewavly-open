@@ -28,6 +28,19 @@ func TestNeedsASecretKey(t *testing.T) {
 	}
 }
 
+func TestBaseURLMustBeHTTPSExceptOnThisMachine(t *testing.T) {
+	for _, ok := range []string{"https://thewavly.com", "https://wavly.example/api/", "http://localhost:3000", "http://127.0.0.1:9", "http://[::1]:8080"} {
+		if _, err := New("sk_test_x", WithBaseURL(ok)); err != nil {
+			t.Fatalf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"http://thewavly.com", "thewavly.com", "ftp://thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1"} {
+		if _, err := New("sk_test_x", WithBaseURL(bad)); err == nil {
+			t.Fatalf("%s must be refused", bad)
+		}
+	}
+}
+
 func TestVerifyWebhook(t *testing.T) {
 	body := `{"type":"check.created","data":{"id":"chk_1"}}`
 	now := time.Now().Unix()
