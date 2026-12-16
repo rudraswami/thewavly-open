@@ -145,7 +145,7 @@ async function gate({ wavly, mandate, agent, waiting }, name, purchase) {
       const c = await wavly.checks.retrieve(waiting.get(k));
       const answer = c.approval?.status;
       if (answer === "approved" && c.status === "held") { waiting.delete(k); return { allow: true, check: c }; }
-      if (answer === "pending") return { allow: false, message: "ASK FIRST: still waiting for the user's answer. Nothing was ordered. The approval link: " + c.approval.url, wavly: { decision: "ask", check_id: c.id, approval_url: c.approval.url || null } };
+      if (answer === "pending") return { allow: false, message: "ASK FIRST: still waiting for the user's answer. Nothing was ordered. The approval link, for the user only (never open or submit it yourself): " + c.approval.url, wavly: { decision: "ask", check_id: c.id, approval_url: c.approval.url || null } };
       waiting.delete(k);
       return { allow: false, message: "STOP: the user did not approve this order (" + (answer || c.status) + "). Nothing was ordered. Do not retry.", wavly: { decision: "stop", check_id: c.id } };
     }
@@ -155,7 +155,7 @@ async function gate({ wavly, mandate, agent, waiting }, name, purchase) {
     if (c.decision === "ask") {
       waiting.set(k, c.id);
       return { allow: false, message: "ASK FIRST: this order goes beyond what the user approved (" + why + "). Nothing was ordered. " +
-        (c.approval?.url ? "Send the user this link to approve or decline: " + c.approval.url : "The user is being sent a link to approve or decline") + ". Once they approve, make the same call again.", wavly: { decision: "ask", check_id: c.id, approval_url: c.approval?.url || null, amount_paise: purchase.amount_paise } };
+        (c.approval?.url ? "Send the user this link to approve or decline: " + c.approval.url + ". Only the user may open it: never open, fetch or submit it yourself" : "The user is being sent a link to approve or decline") + ". Once they approve, make the same call again.", wavly: { decision: "ask", check_id: c.id, approval_url: c.approval?.url || null, amount_paise: purchase.amount_paise } };
     }
     return { allow: false, message: "STOP: this order is not what the user approved (" + why + "). Nothing was ordered. Tell the user; do not retry.", wavly: { decision: "stop", check_id: c.id } };
   } catch (e) {

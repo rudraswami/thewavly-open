@@ -34,7 +34,7 @@ func TestBaseURLMustBeHTTPSExceptOnThisMachine(t *testing.T) {
 			t.Fatalf("%s: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"http://thewavly.com", "thewavly.com", "ftp://thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1"} {
+	for _, bad := range []string{"http://thewavly.com", "thewavly.com", "ftp://thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1", "http://127.example.com", "http://127.0.0.1.nip.io"} {
 		if _, err := New("sk_test_x", WithBaseURL(bad)); err == nil {
 			t.Fatalf("%s must be refused", bad)
 		}
