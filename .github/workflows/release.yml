@@ -126,4 +126,13 @@ jobs:
           tar -xzf publisher.tar.gz mcp-publisher
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: mcp-publisher login github-oidc
-      - run: mcp-publisher publish
+      # The registry already holds a version published by hand (0.3.0 on 14 Dec), so a repeat of the same version is not a failure.
+      - name: Publish to the MCP Registry
+        run: |
+          if ! out=$(mcp-publisher publish 2>&1); then
+            echo "$out"
+            echo "$out" | grep -qiE 'already (exists|published)|duplicate' || exit 1
+            echo "This version is already in the registry; nothing to do."
+          else
+            echo "$out"
+          fi
