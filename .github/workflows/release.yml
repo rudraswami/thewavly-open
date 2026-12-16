@@ -72,6 +72,9 @@ jobs:
   npm:
     needs: test
     runs-on: ubuntu-24.04
+    # Like PyPI: the npm token is used only from this environment, so a reviewer rule on it (Settings > Environments)
+    # can hold every npm publish for a person's approval
+    environment: npm
     permissions:
       contents: read
       id-token: write # npm provenance

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -127,7 +128,9 @@ func checkBaseURL(raw string) error {
 		return errors.New("wavly: the base URL must be a full URL, such as https://thewavly.com")
 	}
 	host := u.Hostname()
-	local := host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
+	// A loopback address, not any host name that starts with "127." (127.example.com is someone else's server)
+	ip := net.ParseIP(host)
+	local := host == "localhost" || (ip != nil && ip.IsLoopback())
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
 		return errors.New("wavly: the base URL must use https (plain http only for localhost), so the secret key is never sent unencrypted")
 	}
