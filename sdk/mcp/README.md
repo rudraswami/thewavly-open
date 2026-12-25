@@ -20,6 +20,8 @@ Node 20 or newer is required. `npx` fetches the server from npm and runs it; it 
 
 **No key yet? It runs as a sandbox.** Leave `WAVLY_API_KEY` out and the server applies the same mandate rules on your machine, in memory, so you can see proceed, ask and stop in your own agent before signing up. Every answer is marked SANDBOX: nothing is recorded or signed, there is no approval link, and everything is gone when the server stops. The sandbox sends nothing anywhere. Each answer ends with a link to a [free test key](https://thewavly.com/app?signup), which adds signed receipts, approval links, the dashboard and an audit history of every check. A key that is set but malformed is an error, never a quiet sandbox.
 
+**Which key to give the agent.** In production, give the agent an **Agent** key (the default in the dashboard's key form). With it, the agent can check purchases and read mandates, but it never sees an approval link, so it cannot approve its own purchase: the link reaches your app through the `approval.requested` webhook, and your app sends it to the person. An Agent key cannot create mandates, so record what the person approved from your own server with a full-access key, and `wavly_create_mandate` will answer that the key may not do that. A full-access key in the agent works for trying things out, but the agent can then see approval links.
+
 In Claude Code, one command adds it:
 
 ```bash
