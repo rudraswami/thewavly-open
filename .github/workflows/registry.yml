@@ -1,9 +1,9 @@
 name: Release the MCP Registry entry only
-# A tag registry-X.Y.Z publishes server.json to the MCP Registry and nothing else, for a change to the registry entry that
+# A tag mcp-registry-X.Y.Z publishes server.json to the MCP Registry and nothing else, for a change to the registry entry that
 # needs no new npm or PyPI package (RELEASING.md). Full releases use a vX.Y.Z tag and release.yml.
 on:
   push:
-    tags: ['registry-*']
+    tags: ['mcp-registry-*']
 
 permissions: {}
 
@@ -30,7 +30,7 @@ jobs:
           import { readFileSync } from "node:fs";
           import { execFileSync } from "node:child_process";
           const json = p => JSON.parse(readFileSync(p, "utf8"));
-          const tag = process.env.GITHUB_REF_NAME.replace(/^registry-/, ""), repo = process.env.GITHUB_REPOSITORY;
+          const tag = process.env.GITHUB_REF_NAME.replace(/^mcp-registry-/, ""), repo = process.env.GITHUB_REPOSITORY;
           const server = json("server.json"), mcp = json("sdk/mcp/package.json"), [pkg] = server.packages;
           assert.equal(server.version, tag, "server.json version");
           assert.equal(server.name, `io.github.${repo.split("/")[0]}/wavly`);
