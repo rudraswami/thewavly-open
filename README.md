@@ -57,6 +57,8 @@ As a Claude Code plugin, with a demo and instructions that tell Claude when to c
 
 Then run `/thewavly:try-demo`. See [plugins/thewavly](plugins/thewavly).
 
+To check your own orders in a Claude chat, with no account and nothing to install, connect `https://thewavly.com/mcp/check`. See [TheWavly in Claude and ChatGPT](docs/claude-and-chatgpt.md).
+
 In Claude Desktop you can also install it in one click: download `thewavly-mcp-0.4.0.mcpb` from [Releases](https://github.com/rudraswami/thewavly-open/releases) and open it. Paste a key when asked, or leave it empty to practise in the sandbox.
 
 Then ask your agent to buy something. It records what the user approved with `wavly_create_mandate`, calls `wavly_check_purchase` right before paying, and follows the answer. Set `WAVLY_MODE=watch` to run beside a live agent for a pilot: nothing is blocked, and `wavly_watch_report` shows what TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
