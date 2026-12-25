@@ -2,6 +2,11 @@
 
 Changes to the open packages: `@thewavly/sdk`, `@thewavly/mcp`, `@thewavly/verify`, `@thewavly/guard` and `@thewavly/merchant` on npm, `thewavly` on PyPI, and `io.github.rudraswami/wavly` on the MCP Registry.
 
+## 0.4.2 (MCP Registry entry only)
+
+- The MCP Registry entry `io.github.rudraswami/wavly` also lists TheWavly's hosted server, `https://thewavly.com/mcp` (Streamable HTTP), so clients and directories that read the registry can connect to a URL instead of installing a package. It has the same four tools as `@thewavly/mcp`. Without a key it is practice: purchases are compared on TheWavly's server and not stored. An optional `Authorization: Bearer` key gives recorded, signed checks, and an optional `X-Wavly-Mode: watch` header matches the package's `WAVLY_MODE`.
+- No new npm or PyPI packages: the entry still points at `@thewavly/mcp` 0.4.1, and every package stays at 0.4.1.
+
 ## 0.4.1
 
 - TypeScript types for `@thewavly/sdk` and `@thewavly/guard`. A strict TypeScript project, such as a Next.js or Vercel AI SDK app, could not import either package before (TS7016, no declaration file). `guardFunction` keeps the wrapped function's argument and result types, and returns the result or a refusal (`{ ordered: false, decision, message }`).

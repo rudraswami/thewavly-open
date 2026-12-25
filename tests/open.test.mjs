@@ -184,8 +184,11 @@ test("the MCP server, its package, the MCP Bundle manifest and server.json state
   const manifest = json("../mcpb/manifest.json"), registry = json("../server.json");
   assert.equal(SERVER_VERSION, json("../sdk/mcp/package.json").version);
   assert.equal(manifest.version, SERVER_VERSION);
-  assert.equal(registry.version, SERVER_VERSION);
   assert.equal(registry.packages[0].version, SERVER_VERSION);
+  // server.json moves alone for a registry-only release (RELEASING.md), so it may be ahead of the packages, never behind
+  const semver = v => v.split("-")[0].split(".").map(Number), [a, b] = [semver(registry.version), semver(SERVER_VERSION)];
+  assert.ok(registry.version === SERVER_VERSION || a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2]))),
+    "server.json " + registry.version + " is behind the packages' " + SERVER_VERSION);
   // The registry lists the npm package, or before it existed, the MCP Bundle from the GitHub release
   const pkg = registry.packages[0];
   if (pkg.registryType === "npm") {
@@ -195,6 +198,23 @@ test("the MCP server, its package, the MCP Bundle manifest and server.json state
   assert.equal(VERSION, json("../sdk/js/package.json").version);
   assert.deepEqual(manifest.tools.map(t => t.name), toolsFor("watch").map(t => t.name));
   for (const t of toolsFor("watch")) assert.equal(t.inputSchema.additionalProperties, false, t.name);
+});
+
+test("the MCP Registry entry lists the hosted server with the same optional settings as the npm package", async t => {
+  const { existsSync, readFileSync } = await import("node:fs");
+  if (!existsSync(new URL("../server.json", import.meta.url))) return t.skip("the source download carries no registry files");
+  const registry = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
+  assert.deepEqual(registry.remotes.map(r => [r.type, r.url]), [["streamable-http", "https://thewavly.com/mcp"]]);
+  const [remote] = registry.remotes, header = name => remote.headers.find(h => h.name === name);
+  // The key is optional (practice without one) and secret; it goes in Authorization, never in the URL
+  assert.deepEqual([header("Authorization").isRequired, header("Authorization").isSecret], [false, true]);
+  assert.doesNotMatch(remote.url, /[{}?]/);
+  assert.deepEqual([header("X-Wavly-Mode").isRequired, header("X-Wavly-Mode").choices], [false, ["enforce", "watch"]]);
+  assert.equal(remote.headers.length, 2);
+  // The package's WAVLY_MODE and the header mean the same thing
+  const env = registry.packages[0].environmentVariables.find(e => e.name === "WAVLY_MODE");
+  assert.match(env.description, /^watch to run beside a live agent for a pilot/);
+  assert.match(header("X-Wavly-Mode").description, /^watch to run beside a live agent for a pilot/);
 });
 
 test("the verifier commands really check when npm starts them through a link", async () => {

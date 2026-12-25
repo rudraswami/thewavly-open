@@ -1,0 +1,76 @@
+name: Release the MCP Registry entry only
+# A tag registry-X.Y.Z publishes server.json to the MCP Registry and nothing else, for a change to the registry entry that
+# needs no new npm or PyPI package (RELEASING.md). Full releases use a vX.Y.Z tag and release.yml.
+on:
+  push:
+    tags: ['registry-*']
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Check server.json against the tag and the npm package it points at
+        run: |
+          node --input-type=module - <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          import { execFileSync } from "node:child_process";
+          const json = p => JSON.parse(readFileSync(p, "utf8"));
+          const tag = process.env.GITHUB_REF_NAME.replace(/^registry-/, ""), repo = process.env.GITHUB_REPOSITORY;
+          const server = json("server.json"), mcp = json("sdk/mcp/package.json"), [pkg] = server.packages;
+          assert.equal(server.version, tag, "server.json version");
+          assert.equal(server.name, `io.github.${repo.split("/")[0]}/wavly`);
+          assert.equal(server.repository.url, `https://github.com/${repo}`);
+          assert.deepEqual([pkg.registryType, pkg.identifier, pkg.version], ["npm", mcp.name, mcp.version]);
+          assert.notEqual(server.version, pkg.version, "the packages have this version too: release it with a v tag and release.yml");
+          // The npm package this entry points at must already be published, with the registry name the registry checks
+          const published = execFileSync("npm", ["view", `${pkg.identifier}@${pkg.version}`, "mcpName"], { encoding: "utf8" }).trim();
+          assert.equal(published, server.name, `${pkg.identifier}@${pkg.version} on npm`);
+          console.log(`server.json ${server.version} points at ${pkg.identifier}@${pkg.version}, which npm has`);
+          JS
+      - run: node --test tests/*.test.mjs
+      - name: Check each hosted server listed in server.json
+        run: node tests/registry-remote.live.mjs
+  mcp:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install the official publisher
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.16/mcp-publisher_linux_amd64.tar.gz
+          echo '6e2f799550cf843c6fd3350498d56cc49be3dc0af1e6237eb0e6435c7a9d5c05  publisher.tar.gz' | sha256sum --check
+          tar -xzf publisher.tar.gz mcp-publisher
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: mcp-publisher validate
+      - run: mcp-publisher login github-oidc
+      # The registry takes each version once. A re-run after it went through has nothing to do
+      - name: Publish to the MCP Registry
+        run: |
+          if ! out=$(mcp-publisher publish 2>&1); then
+            echo "$out"
+            echo "$out" | grep -qiE 'already (exists|published)|duplicate' || exit 1
+            echo "This version is already in the registry; nothing to do."
+          else
+            echo "$out"
+          fi

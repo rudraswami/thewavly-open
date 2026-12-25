@@ -28,3 +28,13 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 Watch the run under Actions. A job that fails can be re-run from there; npm and PyPI refuse a version that is already published, so bump the version for any change after a package is out.
+
+## A change to the MCP Registry entry only
+
+The registry takes each version of `server.json` once. When only the entry changes (for example its hosted server, or a description) and no package does, release `server.json` alone:
+
+1. Raise `version` in `server.json` past the packages' version, and leave `packages[0].version` at the npm version that is already published. The tests allow `server.json` to be ahead of the packages, never behind.
+2. Create a release with the tag `registry-X.Y.Z` (not `vX.Y.Z`). That runs [`registry.yml`](.github/workflows/registry.yml): it checks the tag, that npm has the package the entry points at, the tests, and each hosted server in `remotes` live, then publishes to the MCP Registry. npm and PyPI are not touched.
+
+The next full release (`vX.Y.Z`) brings the packages and `server.json` back to one version.
+

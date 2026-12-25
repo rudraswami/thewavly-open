@@ -35,6 +35,7 @@ jobs:
           node-version: 22
       - run: node tests/online-plugin.live.mjs
       - run: node tests/connector.live.mjs
+      - run: node tests/registry-remote.live.mjs
   package:
     runs-on: ubuntu-latest
     steps:

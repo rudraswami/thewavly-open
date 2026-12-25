@@ -7,7 +7,7 @@
     "url": "https://github.com/rudraswami/thewavly-open",
     "source": "github"
   },
-  "version": "0.4.1",
+  "version": "0.4.2",
   "packages": [
     {
       "registryType": "npm",
@@ -37,6 +37,32 @@
           "isRequired": false,
           "isSecret": false,
           "format": "string"
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://thewavly.com/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Optional. Bearer followed by your TheWavly secret key (sk_test_… is free) for recorded, signed checks and approval links. Leave it out to practise: checks are compared on TheWavly's server and not stored.",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "X-Wavly-Mode",
+          "description": "watch to run beside a live agent for a pilot: nothing is blocked, and with a key every check is recorded. The default is enforce.",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string",
+          "choices": [
+            "enforce",
+            "watch"
+          ]
         }
       ]
     }
