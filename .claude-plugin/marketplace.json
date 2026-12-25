@@ -1,0 +1,15 @@
+{
+  "name": "thewavly",
+  "owner": {
+    "name": "TheWavly",
+    "email": "rudraswami@thewavly.com"
+  },
+  "description": "Check a purchase against what you approved, before Claude pays.",
+  "plugins": [
+    {
+      "name": "thewavly",
+      "source": "./plugins/thewavly",
+      "description": "Before Claude buys something for you, check it against what you approved: the item, the price, the shop and the terms. The answer is proceed, ask first or stop. TheWavly never moves money."
+    }
+  ]
+}

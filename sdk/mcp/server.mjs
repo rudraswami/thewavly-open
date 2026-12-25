@@ -224,7 +224,7 @@ export function createHandlers(client) {
     if (msg.method === "initialize") {
       const asked = msg.params?.protocolVersion;
       return reply({ protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "wavly", title: "TheWavly", version: SERVER_VERSION },
-        instructions: (client.sandbox ? "Sandbox: no TheWavly key is set, so checks run on this machine as practice and nothing is recorded. " : "") + (watch ? "Watch mode: before paying for anything on the user's behalf, call wavly_check_purchase so TheWavly records it, then pay as you normally would. It never blocks a payment."
+        instructions: (client.sandbox === true ? "Sandbox: no TheWavly key is set, so checks run on this machine as practice and nothing is recorded. " : "") + (watch ? "Watch mode: before paying for anything on the user's behalf, call wavly_check_purchase so TheWavly records it, then pay as you normally would. It never blocks a payment."
           : "Before paying for anything on the user's behalf, call wavly_check_purchase and follow its decision.") });
     }
     if (msg.method === "ping") return reply({});

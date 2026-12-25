@@ -1,0 +1,50 @@
+{
+  "name": "thewavly",
+  "displayName": "TheWavly",
+  "version": "0.4.0",
+  "description": "Before Claude buys something for you, check it against what you approved: the item, the price, the shop and the terms. The answer is proceed, ask first or stop. TheWavly never moves money.",
+  "author": {
+    "name": "TheWavly",
+    "email": "rudraswami@thewavly.com",
+    "url": "https://thewavly.com"
+  },
+  "homepage": "https://thewavly.com",
+  "repository": "https://github.com/rudraswami/thewavly-open",
+  "license": "Apache-2.0",
+  "keywords": [
+    "payments",
+    "purchases",
+    "approval",
+    "ai-agents",
+    "agentic-commerce",
+    "mcp",
+    "upi",
+    "receipts"
+  ],
+  "icon": "./logo.png",
+  "documentationUrl": "https://thewavly.com/docs/guides/agent-frameworks",
+  "supportUrl": "https://github.com/rudraswami/thewavly-open/issues",
+  "privacyPolicyUrl": "https://thewavly.com/privacy",
+  "termsOfServiceUrl": "https://thewavly.com/terms",
+  "network": {
+    "hosts": [
+      "thewavly.com"
+    ]
+  },
+  "userConfig": {
+    "api_key": {
+      "type": "string",
+      "title": "TheWavly secret key (optional)",
+      "description": "Leave empty to practise on this computer: nothing is sent, recorded or signed. For signed receipts and approval links, paste a key that starts with sk_test_ or sk_live_. A test key is free at https://thewavly.com/app?signup",
+      "sensitive": true,
+      "required": false
+    },
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "enforce (default): Claude is told not to pay when the answer is ask or stop. watch: checks are only recorded, and Claude is told to carry on.",
+      "default": "enforce",
+      "required": false
+    }
+  }
+}
