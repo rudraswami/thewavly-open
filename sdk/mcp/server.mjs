@@ -14,7 +14,7 @@ import { createSandbox, SandboxError } from "./sandbox.mjs";
 
 // Amounts are given in the currency's main unit (rupees, dollars) and sent in its smallest unit (paise, cents)
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
-export const SERVER_VERSION = "0.4.0";
+export const SERVER_VERSION = "0.4.1";
 // MCP protocol versions this server speaks. It uses only tools, which are the same in each.
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const paise = amount => Math.round(Number(amount) * 100);

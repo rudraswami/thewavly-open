@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/mcp",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "TheWavly as a Model Context Protocol server: agents check purchases before paying.",
   "type": "module",
   "bin": {

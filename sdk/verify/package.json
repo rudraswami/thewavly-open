@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/verify",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Verify TheWavly evidence packs and signed purchase receipts offline: signatures, field disclosures, payment requests and log proofs.",
   "type": "module",
   "bin": {

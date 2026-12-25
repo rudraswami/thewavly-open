@@ -186,7 +186,12 @@ test("the MCP server, its package, the MCP Bundle manifest and server.json state
   assert.equal(manifest.version, SERVER_VERSION);
   assert.equal(registry.version, SERVER_VERSION);
   assert.equal(registry.packages[0].version, SERVER_VERSION);
-  assert.match(registry.packages[0].identifier, new RegExp("mcpb-" + SERVER_VERSION.replace(/\./g, "\\.") + "/thewavly-mcp-" + SERVER_VERSION.replace(/\./g, "\\.") + "\\.mcpb$"));
+  // The registry lists the npm package, or before it existed, the MCP Bundle from the GitHub release
+  const pkg = registry.packages[0];
+  if (pkg.registryType === "npm") {
+    assert.equal(pkg.identifier, json("../sdk/mcp/package.json").name);
+    assert.equal(json("../sdk/mcp/package.json").mcpName, registry.name);
+  } else assert.match(pkg.identifier, new RegExp("mcpb-" + SERVER_VERSION.replace(/\./g, "\\.") + "/thewavly-mcp-" + SERVER_VERSION.replace(/\./g, "\\.") + "\\.mcpb$"));
   assert.equal(VERSION, json("../sdk/js/package.json").version);
   assert.deepEqual(manifest.tools.map(t => t.name), toolsFor("watch").map(t => t.name));
   for (const t of toolsFor("watch")) assert.equal(t.inputSchema.additionalProperties, false, t.name);

@@ -7,13 +7,12 @@
     "url": "https://github.com/rudraswami/thewavly-open",
     "source": "github"
   },
-  "version": "0.4.0",
+  "version": "0.4.1",
   "packages": [
     {
-      "registryType": "mcpb",
-      "identifier": "https://github.com/rudraswami/thewavly-open/releases/download/mcpb-0.4.0/thewavly-mcp-0.4.0.mcpb",
-      "version": "0.4.0",
-      "fileSha256": "9f41c52810aa5b914627e3d48b976e8e3f96f1a991ca6005d21b7e0c85dec18c",
+      "registryType": "npm",
+      "identifier": "@thewavly/mcp",
+      "version": "0.4.1",
       "transport": {
         "type": "stdio"
       },

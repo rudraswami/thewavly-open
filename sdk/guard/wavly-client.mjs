@@ -19,7 +19,7 @@
 //   await fetch(store + "/checkout", { headers: Wavly.checkoutHeaders(check, "acme-travelbot"), … });
 
 export const DEFAULT_BASE_URL = "https://thewavly.com";
-export const VERSION = "0.4.0";
+export const VERSION = "0.4.1";
 const USER_AGENT = "wavly-js/" + VERSION;
 
 // The secret key (or a payment token) goes with every request, so a base URL must be HTTPS. Plain HTTP is allowed only

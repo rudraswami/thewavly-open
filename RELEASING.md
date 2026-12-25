@@ -19,7 +19,7 @@ These need the owner's own npm and PyPI sign-ins, so they can't be done from the
 3. **GitHub secret.** In this repository: Settings, Secrets and variables, Actions, New repository secret, name `NPM_TOKEN`, paste the token.
 4. **PyPI trusted publisher.** Signed in at pypi.org: Your account, Publishing, Add a new pending publisher, GitHub. PyPI project name `thewavly`, owner `rudraswami`, repository `thewavly-open`, workflow `release.yml`, environment `pypi`. No token is stored anywhere.
 
-After the first release, npm trusted publishing can replace the token: on each package's Settings page on npmjs.com add a trusted publisher for `rudraswami/thewavly-open` and `release.yml`, then delete the `NPM_TOKEN` secret. npm plans to stop token publishing that bypasses two-factor authentication around January 2027.
+After the first release, npm trusted publishing replaces the token: on each package's Settings page on npmjs.com, add a trusted publisher for GitHub Actions with `rudraswami` / `thewavly-open`, workflow `release.yml`, environment `npm`, and allow `npm publish`. npm then treats the setup as pending until one publish goes through it. Once all five packages show it, set Publishing access to require two-factor authentication and disallow tokens, delete the `NPM_TOKEN` secret and revoke the token on npmjs.com. The workflow needs no change: npm 11.5.1 or newer tries trusted publishing first, and with the secret gone it has no token to fall back on.
 
 ## Each release
 
