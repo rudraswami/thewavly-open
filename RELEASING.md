@@ -24,7 +24,7 @@ After the first release, npm trusted publishing can replace the token: on each p
 ## Each release
 
 ```sh
-git tag v0.3.0 && git push origin v0.3.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 Watch the run under Actions. A job that fails can be re-run from there; npm and PyPI refuse a version that is already published, so bump the version for any change after a package is out.

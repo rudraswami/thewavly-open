@@ -3,7 +3,7 @@
  * Plugin Name:          TheWavly Agent Checkout
  * Plugin URI:           https://thewavly.com/developers#merchants
  * Description:          Accept orders from AI agents only when TheWavly verifies the agent and the user's approval. Each approval pays once, for no more than the user approved.
- * Version:              0.2.0
+ * Version:              0.2.1
  * Requires at least:    6.3
  * Requires PHP:         7.4
  * Requires Plugins:     woocommerce

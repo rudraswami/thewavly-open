@@ -1,13 +1,18 @@
 {
   "name": "@thewavly/verify",
-  "version": "0.3.0",
-  "description": "Verify a TheWavly evidence pack offline: mandate chain, receipt, findings and pack signature.",
+  "version": "0.4.0",
+  "description": "Verify TheWavly evidence packs and signed purchase receipts offline: signatures, field disclosures, payment requests and log proofs.",
   "type": "module",
   "bin": {
-    "wavly-verify": "wavly-verify.mjs"
+    "wavly-verify": "wavly-verify.mjs",
+    "wavly-receipt": "wavly-receipt.mjs"
   },
   "exports": {
-    ".": "./wavly-verify.mjs"
+    ".": "./wavly-verify.mjs",
+    "./receipt": {
+      "types": "./wavly-receipt.d.mts",
+      "default": "./wavly-receipt.mjs"
+    }
   },
   "engines": {
     "node": ">=20"
@@ -17,6 +22,8 @@
     "verify",
     "ed25519",
     "evidence",
+    "receipt",
+    "merkle",
     "ai-agents",
     "agentic-payments",
     "agent-payments",
@@ -48,6 +55,10 @@
   },
   "files": [
     "wavly-verify.mjs",
+    "wavly-receipt.mjs",
+    "wavly-receipt.d.mts",
+    "wavly_receipt.py",
+    "receipt-vectors.json",
     "README.md",
     "LICENSE"
   ]

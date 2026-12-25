@@ -4,14 +4,14 @@ Lets any AI agent that speaks the Model Context Protocol check a purchase agains
 
 ## Install
 
-Node 20 or newer and git are required. `npx` fetches the server from this repository and runs it; it has no dependencies.
+Node 20 or newer is required. `npx` fetches the server from npm and runs it; it has no dependencies.
 
 ```json
 {
   "mcpServers": {
     "wavly": {
       "command": "npx",
-      "args": ["-y", "github:rudraswami/thewavly-open"],
+      "args": ["-y", "@thewavly/mcp"],
       "env": { "WAVLY_API_KEY": "sk_test_…" }
     }
   }
@@ -23,7 +23,7 @@ Node 20 or newer and git are required. `npx` fetches the server from this reposi
 In Claude Code, one command adds it:
 
 ```bash
-claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
+claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y @thewavly/mcp
 ```
 
 Then ask your agent to buy something: before it pays, it calls `wavly_check_purchase`.

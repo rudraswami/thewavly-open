@@ -18,12 +18,12 @@ or your own loop. The signature, type hints and docstring are kept, so framework
         \"\"\"Place the order for a cart and pay for it.\"\"\"
         return shop.place_order(cart_id)
 
-What happens on each call:
+In enforce mode, Guard handles each decision as follows.
 
-- proceed: the function runs; the outcome is reported to TheWavly with ``reference(result, *args, **kwargs)``. A string result
-  gets the receipt link appended; a dict result gets a ``wavly`` key with it.
-- ask: the function is not called. The agent gets the user's approval link; the same call goes through once they approve.
-- stop: the function is not called.
+- **proceed** runs the function after the final purchase and hold check. Guard reports the outcome with
+  ``reference(result, *args, **kwargs)``. A string result gets the receipt link appended. A dict gets a ``wavly`` key.
+- **ask** returns the approval link when available. Retry after approval. The final check still applies.
+- **stop** blocks the function call.
 
 When the function is not called, the guarded function returns ``{"ordered": False, "decision": ..., "message": ...}``
 with ``check_id`` and ``approval_url`` where there are any. The mandate comes from your code, never from the agent's
@@ -44,6 +44,7 @@ import inspect
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any, Callable, Dict, Optional
 
@@ -75,29 +76,77 @@ def _normalise(p: Any) -> Optional[JSON]:
     return spec
 
 
+def _snapshot(raw: Any) -> Optional[str]:
+    """Freeze the normalized JSON before handing control to the SDK or a worker thread."""
+    try:
+        spec = _normalise(raw)
+        if spec is not None and spec.get("ordered") is not False:
+            return json.dumps(spec, sort_keys=True, allow_nan=False)
+    except Exception:
+        pass
+    return None
+
+
+def _held(check: JSON) -> bool:
+    return bool(check.get("id")) and check.get("status") == "held" and check.get("mode") != "watch"
+
+
+def _final_refusal(check: JSON, checked: str, raw: Any) -> Optional[JSON]:
+    final = _snapshot(raw)
+    expires = check.get("hold_expires_at")
+    if not _held(check):
+        message = "This order has no active hold."
+    elif type(expires) not in (int, float) or not time.time() < expires < float("inf"):
+        message = "The hold for this order has expired or has no valid expiry."
+    elif final is None:
+        message = "TheWavly Guard could not read the final order."
+    elif checked != final:
+        message = "The order changed after it was checked."
+    else:
+        return None
+    return _refusal(message + " Nothing was ordered. Check the current purchase again.", "stop", check.get("id"))
+
+
 class _Gate:
     """The decision for one purchase, remembering purchases the user is being asked about."""
 
     def __init__(self, wavly: Any, mandate: str, agent: Optional[str], name: str):
         self.wavly, self.mandate, self.agent, self.name = wavly, mandate, agent, name
-        self.waiting: Dict[str, str] = {}
+        self.waiting: Dict[str, JSON] = {}  # In-flight creation or current ask, by purchase key.
+        self._lock = threading.Lock()
 
-    def decide(self, purchase: JSON):
+    def decide(self, snapshot: str):
         """Returns (check, None) to go ahead, or (None, refusal)."""
-        key = hashlib.sha256((self.name + "\n" + json.dumps(purchase, sort_keys=True)).encode()).hexdigest()
+        key = hashlib.sha256((self.name + "\n" + snapshot).encode()).hexdigest()
+        reservation = None
         try:
-            if key in self.waiting:  # the same order again, after the user was asked
-                c = self.wavly.checks.retrieve(self.waiting[key])
+            with self._lock:
+                entry = self.waiting.get(key)
+                if entry is None:
+                    reservation = {"creating": True}
+                    self.waiting[key] = reservation
+                elif entry.get("creating"):
+                    return None, _refusal("Another call is checking this purchase. Wait for its result before retrying.", "stop")
+            if entry is not None:
+                c = self.wavly.checks.retrieve(entry["id"])
                 answer = (c.get("approval") or {}).get("status")
-                if answer == "approved" and c.get("status") == "held":
-                    del self.waiting[key]
-                    return c, None
+                # Sync callers and asyncio workers share this gate. Lock only the map, never the SDK call.
+                with self._lock:
+                    if self.waiting.get(key) is not entry or c.get("id") != entry["id"]:
+                        return None, _refusal("STOP: This approval is no longer available to this call. Check the order status before retrying.", "stop", entry["id"])
+                    if answer != "pending":
+                        del self.waiting[key]
+                if answer == "approved":
+                    if _held(c):
+                        return c, None
+                    return None, _refusal("The approved order no longer has an active hold (%s). Nothing was ordered." % c.get("status"), "stop", c["id"])
                 if answer == "pending":
                     url = c["approval"].get("url")
-                    return None, _refusal("ASK FIRST: still waiting for the user's answer. Nothing was ordered. The approval link: %s" % url, "ask", c["id"], url)
-                del self.waiting[key]
+                    return None, _refusal("ASK FIRST: still waiting for the user's answer. Nothing was ordered." +
+                                          (" The approval link: " + url if url else ""), "ask", c["id"], url)
                 return None, _refusal("STOP: the user did not approve this order (%s). Nothing was ordered. Do not retry." % (answer or c.get("status")), "stop", c["id"])
-            body: JSON = {"mandate": self.mandate, "purchase": purchase}
+            # The approval key, signature input and request must all describe the same value.
+            body: JSON = {"mandate": self.mandate, "purchase": json.loads(snapshot)}
             if self.agent:
                 body["agent"] = self.agent
             c = self.wavly.checks.create(body)
@@ -105,13 +154,20 @@ class _Gate:
             if c["decision"] == "proceed":
                 return c, None
             if c["decision"] == "ask":
-                self.waiting[key] = c["id"]
+                with self._lock:
+                    self.waiting[key] = {"id": c["id"]}
                 url = (c.get("approval") or {}).get("url")
-                return None, _refusal("ASK FIRST: this order goes beyond what the user approved (%s). Nothing was ordered. Send the user this link to approve or decline%s. Once they approve, make the same call again."
-                                      % (why, ": " + url if url else ""), "ask", c["id"], url)
+                delivery = "Send the user this link to approve or decline: " + url if url else "Wait for the user's answer"
+                return None, _refusal("ASK FIRST: this order goes beyond what the user approved (%s). Nothing was ordered. %s. Once they approve, make the same call again."
+                                      % (why, delivery), "ask", c["id"], url)
             return None, _refusal("STOP: this order is not what the user approved (%s). Nothing was ordered. Tell the user; do not retry." % why, "stop", c["id"])
         except Exception as e:  # fail closed: no answer from TheWavly means no order
             return None, _refusal("TheWavly could not check this order (%s), so it was not placed. Try again shortly." % str(e)[:120], "error")
+        finally:
+            if reservation is not None:
+                with self._lock:
+                    if self.waiting.get(key) is reservation:
+                        del self.waiting[key]
 
     def watch(self, purchase: Optional[JSON]) -> Optional[JSON]:
         """Watch mode: record a watch-only check and return it, or None. Never raises."""
@@ -126,6 +182,13 @@ class _Gate:
         except Exception as e:
             _watch_error(self.wavly, e)
             return None
+
+    def cancel(self, check: JSON) -> None:
+        if _held(check):
+            try:
+                self.wavly.checks.report_outcome(check["id"], {"status": "cancelled"})
+            except Exception:
+                pass  # A reporting outage must never turn a refusal into an order.
 
     def report(self, check: JSON, ok: bool, reference: Any = None) -> None:
         try:
@@ -193,8 +256,10 @@ def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: 
     """A decorator that holds a payment or order function until TheWavly answers. Works on sync and async functions.
 
     ``purchase(*args, **kwargs)`` receives the function's own arguments and returns the purchase to check: ``item`` and
-    ``amount_paise`` (or ``amount_rupees``), and ideally ``merchant``, ``payee`` and ``terms``. Read it from your own
-    systems where you can, so the check uses the real total rather than what the agent was quoted.
+    ``amount_paise`` (or ``amount_rupees``) and every relevant field, including ``merchant``, ``payee`` and ``terms``.
+    Make this a repeatable, read-only lookup. In enforce mode Guard reads it again after proceed or approval
+    and requires the same normalized JSON and an unexpired hold. The merchant must still verify the approved
+    details atomically at checkout. Watch mode reads once.
     """
     if wavly is None:
         raise ValueError("TheWavly Guard needs a TheWavly client")
@@ -270,23 +335,35 @@ def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: 
             return watched
 
         if inspect.iscoroutinefunction(fn):
-            @functools.wraps(fn)
-            async def guarded_async(*args: Any, **kwargs: Any) -> Any:
+            async def read_async(args: tuple, kwargs: dict) -> Any:
                 raw = read(args, kwargs)
                 if inspect.isawaitable(raw):
                     try:
                         raw = await raw
                     except Exception as e:
                         raw = _refusal("TheWavly Guard could not read this order (%s). Nothing was ordered." % str(e)[:120], "error")
+                return raw
+
+            @functools.wraps(fn)
+            async def guarded_async(*args: Any, **kwargs: Any) -> Any:
+                raw = await read_async(args, kwargs)
                 if isinstance(raw, dict) and raw.get("ordered") is False:
                     return raw
-                spec = _normalise(raw)
-                if spec is None:
+                snapshot = _snapshot(raw)
+                if snapshot is None:
                     return unreadable()
-                check, refusal = await asyncio.to_thread(gate.decide, spec)
+                check, refusal = await asyncio.to_thread(gate.decide, snapshot)
                 if refusal:
                     return refusal
-                headers = await asyncio.to_thread(_headers_for, wavly, check, agent)
+                try:
+                    headers = await asyncio.to_thread(_headers_for, wavly, check, agent)
+                    refusal = _final_refusal(check, snapshot, await read_async(args, kwargs))
+                except BaseException:
+                    await asyncio.to_thread(gate.cancel, check)
+                    raise
+                if refusal:
+                    await asyncio.to_thread(gate.cancel, check)
+                    return refusal
                 token = _current.set({"check": check, "headers": headers})
                 try:
                     result = await fn(*args, **kwargs)
@@ -304,13 +381,22 @@ def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: 
             raw = read(args, kwargs)
             if isinstance(raw, dict) and raw.get("ordered") is False:
                 return raw
-            spec = _normalise(raw)
-            if spec is None:
+            snapshot = _snapshot(raw)
+            if snapshot is None:
                 return unreadable()
-            check, refusal = gate.decide(spec)
+            check, refusal = gate.decide(snapshot)
             if refusal:
                 return refusal
-            token = _current.set({"check": check, "headers": _headers_for(wavly, check, agent)})
+            try:
+                headers = _headers_for(wavly, check, agent)
+                refusal = _final_refusal(check, snapshot, read(args, kwargs))
+            except BaseException:
+                gate.cancel(check)
+                raise
+            if refusal:
+                gate.cancel(check)
+                return refusal
+            token = _current.set({"check": check, "headers": headers})
             try:
                 result = fn(*args, **kwargs)
             except BaseException:

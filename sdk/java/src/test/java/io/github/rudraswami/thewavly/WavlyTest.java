@@ -44,7 +44,7 @@ public final class WavlyTest {
     check(throwsAny(() -> new Wavly("pk_nope")), "a non-secret key is refused");
     for (String ok : new String[] { "https://thewavly.com", "https://wavly.example/api/", "http://localhost:3000", "http://127.0.0.1:9", "http://[::1]:8080" })
       check(!throwsAny(() -> new Wavly("sk_test_x", ok, 0, Duration.ofSeconds(1))), "base URL " + ok + " is accepted");
-    for (String bad : new String[] { "http://thewavly.com", "thewavly.com", "ftp://thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1" })
+    for (String bad : new String[] { "http://thewavly.com", "thewavly.com", "ftp://thewavly.com", "https://user:pw@thewavly.com", "https://thewavly.com/?a=1", "http://127.example.com", "http://127.0.0.1.nip.io" })
       check(throwsAny(() -> new Wavly("sk_test_x", bad, 0, Duration.ofSeconds(1))), "base URL " + bad + " is refused");
 
     // A UPI payment request is compared with the check before anyone pays it (Swiggy MCP issue #121)

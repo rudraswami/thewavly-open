@@ -83,7 +83,7 @@ public final class Wavly {
     if (u == null || u.getScheme() == null || u.getHost() == null)
       throw new IllegalArgumentException("TheWavly base URL must be a full URL, such as https://thewavly.com");
     String host = u.getHost();
-    boolean local = host.equals("localhost") || host.equals("[::1]") || host.startsWith("127.");
+    boolean local = host.equals("localhost") || host.equals("[::1]") || host.matches("127(\\.\\d{1,3}){3}");
     if (!u.getScheme().equals("https") && !(u.getScheme().equals("http") && local))
       throw new IllegalArgumentException("TheWavly base URL must use https (plain http only for localhost), so the secret key is never sent unencrypted");
     if (u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null)

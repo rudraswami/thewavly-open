@@ -4,7 +4,7 @@ Tags: ai agents, agentic commerce, checkout, upi, fraud
 Requires at least: 6.3
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.2.0
+Stable tag: 0.2.1
 License: Apache-2.0
 License URI: https://www.apache.org/licenses/LICENSE-2.0
 
@@ -39,6 +39,9 @@ A failed attempt can still be paid on another try. A gateway connector should in
 The plugin stores a private recovery capability before sending a redemption request. If the confirmation is interrupted, retry the same order. Both checkout modes pause a redemption already in progress until its outcome is known. The background worker can recover a confirmed receipt and cannot charge an order.
 
 == Changelog ==
+
+= 0.2.1 =
+* Avoid cURL close deprecations on PHP 8.5+, while retaining PHP 7 resource cleanup.
 
 = 0.2.0 =
 * Optional "Your TheWavly key": redemptions are recorded as made by an independent store, and each paid order's debit is confirmed to TheWavly. This lets the agent companies you sell to show a publicly verifiable assurance level.

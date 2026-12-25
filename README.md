@@ -5,19 +5,19 @@
 This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for JavaScript, Python, Go and Java, an offline receipt verifier and a purchase benchmark. Apache-2.0.
 
 <p align="center">
-  <a href="https://thewavly.com/try"><img src="assets/try-demo.gif" width="480" alt="TheWavly demo: an agent buying groceries under a ₹500 approval. A ₹612 cart is sent to the user to approve; a ₹892 UPI request for a ₹363.29 cart is stopped."></a>
+  <a href="https://thewavly.com/demo/chat-shopping"><img src="assets/try-demo.gif" width="480" alt="TheWavly demo: an agent buying groceries under a ₹500 approval. A ₹612 cart is sent to the user to approve; a ₹892 UPI request for a ₹363.29 cart is stopped."></a>
   <br>
-  <sub><a href="https://thewavly.com/try">Try it in your browser</a>: no signup, simulated data, no money moves.</sub>
+  <sub><a href="https://thewavly.com/demo/chat-shopping">Try it in your browser</a>: no signup, simulated data, no money moves.</sub>
 </p>
 
 ## Add it to your agent in one line
 
-The MCP server runs straight from this repository with `npx`. You need Node 20 or newer and git.
+The MCP server runs with `npx`. You need Node 20 or newer.
 
 **Try it first, with no account.** Without a key the server runs as a sandbox: the same mandate rules, checked on your machine. Nothing is recorded or signed, there are no approval links and nothing is sent anywhere, so it is practice, not protection.
 
 ```bash
-claude mcp add --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
+claude mcp add --transport stdio wavly -- npx -y @thewavly/mcp
 ```
 
 Then ask Claude: *"I approve a refundable hotel in Goa under ₹6,000 a night. Check a ₹5,400 non-refundable room, then a ₹6,500 refundable one."* The first is stopped and the second needs the user's yes.
@@ -29,7 +29,7 @@ Then ask Claude: *"I approve a refundable hotel in Goa under ₹6,000 a night. C
 Claude Code:
 
 ```bash
-claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y github:rudraswami/thewavly-open
+claude mcp add --env WAVLY_API_KEY=sk_test_… --transport stdio wavly -- npx -y @thewavly/mcp
 ```
 
 Claude Desktop, Cursor and other clients that read an `mcpServers` block:
@@ -39,7 +39,7 @@ Claude Desktop, Cursor and other clients that read an `mcpServers` block:
   "mcpServers": {
     "wavly": {
       "command": "npx",
-      "args": ["-y", "github:rudraswami/thewavly-open"],
+      "args": ["-y", "@thewavly/mcp"],
       "env": { "WAVLY_API_KEY": "sk_test_…" }
     }
   }
@@ -48,7 +48,7 @@ Claude Desktop, Cursor and other clients that read an `mcpServers` block:
 
 Or run it in a container: `docker build -t thewavly-mcp . && docker run -i --rm -e WAVLY_API_KEY=sk_test_… thewavly-mcp` (leave out the key for the sandbox).
 
-In Claude Desktop you can also install it in one click: download `thewavly-mcp-0.3.0.mcpb` from [Releases](https://github.com/rudraswami/thewavly-open/releases) and open it. Paste a key when asked, or leave it empty to practise in the sandbox.
+In Claude Desktop you can also install it in one click: download `thewavly-mcp-0.4.0.mcpb` from [Releases](https://github.com/rudraswami/thewavly-open/releases) and open it. Paste a key when asked, or leave it empty to practise in the sandbox.
 
 Then ask your agent to buy something. It records what the user approved with `wavly_create_mandate`, calls `wavly_check_purchase` right before paying, and follows the answer. Set `WAVLY_MODE=watch` to run beside a live agent for a pilot: nothing is blocked, and `wavly_watch_report` shows what TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
 
@@ -70,7 +70,7 @@ The guide [Add TheWavly to your agent](https://thewavly.com/docs/guides/agent-fr
 | [`sdk/python`](sdk/python) | Python client with no dependencies. Python 3.9+. |
 | [`sdk/go`](sdk/go) | Go client, standard library only. Go 1.21+. |
 | [`sdk/java`](sdk/java) | Java client, no dependencies. Java 11+. |
-| [`sdk/verify`](sdk/verify) | Offline verifier for evidence packs, with no call to TheWavly. |
+| [`sdk/verify`](sdk/verify) | Offline verifiers for evidence packs and signed purchase receipts, with no call to TheWavly. |
 | [`spec/`](spec/wavly-formats-v1.md) | TheWavly formats: mandates, checks, signed receipts and evidence packs. |
 | [`bench/`](bench) | Purchase Bench: can an AI agent shop the way you asked? |
 | [`examples/`](examples) | Framework examples, a Guard demo and an agent checkout. |
@@ -79,13 +79,9 @@ The hosted service (API, dashboard, approvals and review desk) runs at [thewavly
 
 ## Use it from code
 
-The packages aren't on npm or PyPI yet, so install from this repository.
-
 ```bash
-pip install "git+https://github.com/rudraswami/thewavly-open#subdirectory=sdk/python"
-
-git clone --depth 1 https://github.com/rudraswami/thewavly-open
-npm install ./thewavly-open/sdk/js
+npm install @thewavly/sdk
+pip install thewavly
 ```
 
 ```js
@@ -113,7 +109,7 @@ Go and Java build instructions are in their SDK READMEs. The full API is in the 
 ## Verify a record without trusting us
 
 ```bash
-node sdk/verify/wavly-verify.mjs wavly-evidence-chk_123.json --jwks https://thewavly.com/v1/orgs/org_…/jwks
+npx -y -p @thewavly/verify wavly-verify wavly-evidence-chk_123.json --jwks https://thewavly.com/v1/orgs/org_…/jwks
 ```
 
 Pass the organisation's published keys with `--jwks` (a URL or a saved file). Exit code 0 means the mandate's signatures and hash chain, the receipt and the purchase it commits to, each dispute finding and the pack signature all verify against those keys. Without `--jwks` the verifier only checks the keys inside the pack and exits with 3, because anyone can make a pack with their own keys and another organisation's name.

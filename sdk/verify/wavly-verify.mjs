@@ -10,7 +10,7 @@
 // each dispute finding (signature, evidence digests, appeal chain), each fulfilment report (signature, content, chain),
 // and the pack signature over the whole document.
 // The format is described in spec/wavly-formats-v1.md.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
@@ -95,7 +95,10 @@ export function verifyPack(pack, keys = pack.keys) {
 }
 
 // Exit codes: 0 verifies against keys you supplied; 1 does not verify; 2 usage; 3 intact, but the keys came from the pack
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+// npm starts a command through a link in node_modules/.bin, so the real path is compared. Without this the command would
+// check nothing and exit 0, which means "everything verifies".
+const startedAsCommand = () => { try { return !!process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; } catch { return false; } };
+if (startedAsCommand()) {
   const [file, flag, jwksFrom] = process.argv.slice(2);
   if (!file || (flag !== undefined && (flag !== "--jwks" || !jwksFrom))) { console.error("Usage: node wavly-verify.mjs <evidence-pack.json> [--jwks <jwks.json or https URL>]"); process.exit(2); }
   const fail = message => { console.error(message); process.exit(2); };

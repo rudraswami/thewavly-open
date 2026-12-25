@@ -175,8 +175,9 @@ test("the three copies of the JavaScript client are the same file", async () => 
   assert.equal(read("../sdk/guard/wavly-client.mjs"), js, "sdk/guard/wavly-client.mjs differs from sdk/js/index.mjs");
 });
 
-test("the MCP server, its package, the MCP Bundle manifest and server.json state one version and one tool list", async () => {
-  const { readFileSync } = await import("node:fs");
+test("the MCP server, its package, the MCP Bundle manifest and server.json state one version and one tool list", async t => {
+  const { existsSync, readFileSync } = await import("node:fs");
+  if (!existsSync(new URL("../server.json", import.meta.url))) return t.skip("the source download carries no registry files");
   const json = p => JSON.parse(readFileSync(new URL(p, import.meta.url), "utf8"));
   const { SERVER_VERSION, toolsFor } = await import("../sdk/mcp/server.mjs");
   const { VERSION } = await import("../sdk/js/index.mjs");
@@ -189,4 +190,23 @@ test("the MCP server, its package, the MCP Bundle manifest and server.json state
   assert.equal(VERSION, json("../sdk/js/package.json").version);
   assert.deepEqual(manifest.tools.map(t => t.name), toolsFor("watch").map(t => t.name));
   for (const t of toolsFor("watch")) assert.equal(t.inputSchema.additionalProperties, false, t.name);
+});
+
+test("the verifier commands really check when npm starts them through a link", async () => {
+  const { mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os"), { join } = await import("node:path"), { fileURLToPath } = await import("node:url");
+  const dir = mkdtempSync(join(tmpdir(), "wavly-bin-"));
+  try {
+    writeFileSync(join(dir, "bad.json"), '{"not":"a pack"}');
+    for (const [name, args] of [["wavly-verify", ["bad.json"]], ["wavly-receipt", ["--bundle", "bad.json"]]]) {
+      const link = join(dir, name);
+      symlinkSync(fileURLToPath(new URL("../sdk/verify/" + name + ".mjs", import.meta.url)), link);
+      for (const a of [[], args]) {
+        const run = spawnSync(process.execPath, [link, ...a], { cwd: dir, encoding: "utf8" });
+        assert.notEqual(run.status, 0, name + " must never exit 0 without verifying something");
+        assert.ok((run.stdout + run.stderr).trim(), name + " says what is wrong");
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

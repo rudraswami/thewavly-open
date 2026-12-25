@@ -2,21 +2,11 @@
 
 Check an AI agent's purchase against what the user approved, before it pays. No dependencies. Node 20 or newer, Deno, Bun. Use secret keys only on servers.
 
-## Install from the SDK bundle
-
-Download the Apache-2.0 SDK bundle into your application directory and extract it:
+## Install
 
 ```bash
-curl -fL https://thewavly.com/sdk/thewavly-open.tar.gz -o thewavly-open.tar.gz
-tar -xzf thewavly-open.tar.gz
+npm install @thewavly/sdk
 ```
-
-Install the JavaScript client locally; no registry package is required:
-
-```bash
-npm install ./thewavly-open/sdk/js
-```
-
 
 ```js
 import { Wavly } from "@thewavly/sdk";

@@ -1,30 +1,30 @@
-// TheWavly Guard: makes TheWavly check impossible to skip for an MCP server that takes orders or payments.
+// TheWavly Guard checks configured order and payment calls in enforce mode.
 //
-// TheWavly MCP server is advisory: the agent is told to call wavly_check_purchase before paying, and an agent that has
-// been talked into something (a prompt-injected listing, a fake discount) can simply not call it. The Guard sits in the
-// tool path instead. Every call to a tool you mark as an order or payment tool is held until TheWavly answers:
-//   proceed  the call goes through, the outcome is reported to TheWavly, and the result carries the receipt link
-//   ask      the call is not made; the agent gets the user's approval link, and the same call goes through once approved
-//   stop     the call is not made
-// It reads the purchase from the shop itself where it can (for example the server's own cart total, not the price the
-// agent was quoted), and the mandate comes from your configuration, never from the agent. Anything it cannot read or
-// check fails closed: the order is not placed.
+// Enforcement covers MCP calls routed through the Guard for tools listed in your configuration and calls through
+// the wrapper returned by guardFunction(). Other tools and direct calls to the original function bypass these checks.
+// The mandate comes from your configuration. Use the shop's cart for the purchase details when possible.
+//   proceed  run the call only if the final purchase and hold checks pass
+//   ask      block the call and return an approval link only if supplied. Retry after approval
+//   stop     block the call
+// For restricted keys, the platform omits the link and attempts delivery via subscribed approval.requested webhooks.
+// After proceed or an approved retry, the Guard reads the purchase again. It checks the last create or retrieve
+// response for held status and compares hold_expires_at with the local clock. It does not fetch the check again.
+// An unreadable purchase or a failed check blocks the call. Outcome reporting and cancellation are best effort.
+// A failure may leave the outcome unrecorded or the hold active until expiry.
 //
-// Two ways to use it: guardHandler() around an in-process JSON-RPC handler, or the wavly-guard command in front of any
-// stdio MCP server (see cli.mjs). The configuration is the same:
+// For MCP, wrap an in-process JSON-RPC handler with guardHandler() or run wavly-guard in front of a stdio
+// server (see cli.mjs). Both use the same configuration.
 //
 //   { "mandate": "mdt_…",                                  // or WAVLY_MANDATE; never taken from the agent
 //     "tools": { "place_order": {
 //         "resolve": { "tool": "view_cart", "arguments": { "cart_id": "args.cart_id" } },   // optional: ask the server
 //         "purchase": { "item": { "const": "Food order" }, "amount_rupees": "resolved.total_rupees",
 //                       "merchant": "resolved.store", "payee": "resolved.upi_id", "terms": { "subscription": "resolved.subscription" },
-//                       "reference": "args.cart_id" },              // optional: the order's own id, so a retried call cannot pay twice
+//                       "reference": "args.cart_id" },              // optional order ID to help detect retries
 //         "reference": "result.order_id" } } }
 //
-// Watch mode (mode: "watch", or WAVLY_MODE=watch for the command): for a pilot beside a live agent. Every call goes
-// through exactly as it would without the Guard. Each order is still checked, as a watch-only check, and a payment request
-// in the result is still compared and recorded, so the report shows what TheWavly would have asked about or stopped. If
-// TheWavly cannot be reached, or the order cannot be read, the call goes through anyway (fail open) and the check is skipped.
+// Watch mode (mode: "watch", or WAVLY_MODE=watch for the command) observes without blocking. Watch-only checks,
+// payment request comparisons and outcome reports are best effort. An unreadable cart or outage does not block the call.
 //
 // Paths start with args (the tool call's arguments), resolved (the resolve tool's result) or result (the order tool's
 // result, for the payment reference). Amounts may be given as amount_paise or amount_rupees.
@@ -49,7 +49,25 @@ async function headersFor(wavly, check, agent) {
 
 const at = (obj, path) => String(path).split(".").reduce((o, k) => (o == null ? undefined : o[k]), obj);
 const value = (spec, src) => spec && typeof spec === "object" && "const" in spec ? spec.const : typeof spec === "string" ? at(src, spec) : undefined;
-const key = (name, purchase) => createHash("sha256").update(name + "\n" + JSON.stringify(purchase)).digest("hex");
+const key = (name, checkedSnapshot) => createHash("sha256").update(name + "\n" + checkedSnapshot).digest("hex");
+const stable = v => Array.isArray(v) ? v.map(stable) : v && typeof v === "object"
+  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])])) : v;
+// One immutable JSON value for the approval key, check request and final comparison.
+function snapshot(purchase) {
+  try { return JSON.stringify(stable(purchase)); } catch { return null; }
+}
+const boundaryProblem = (check, checkedSnapshot, final) => {
+  if (check?.status !== "held" || !Number.isFinite(check.hold_expires_at) || check.hold_expires_at <= Date.now() / 1000)
+    return "The approval for this order has expired. Nothing was ordered. Check the current purchase again.";
+  const finalSnapshot = final && snapshot(final);
+  if (!finalSnapshot) return "TheWavly Guard could not read the final order. Nothing was ordered.";
+  if (checkedSnapshot !== finalSnapshot)
+    return "The order changed after it was checked. Nothing was ordered. Check the current purchase again.";
+  return null;
+};
+async function cancelHeld(wavly, check) {
+  if (check?.id) try { await wavly.checks.reportOutcome(check.id, { status: "cancelled" }); } catch {}
+}
 
 // The data a tool result carries: structuredContent, or JSON in its first text block
 export function resultData(result) {
@@ -135,25 +153,38 @@ export function buildPurchase(spec, src) {
   return p;
 }
 
-// The decision for one purchase. waiting maps a purchase key to the check id while the user is being asked, so the
-// same call goes through once they approve. Returns { allow: true, check } or { allow: false, message, wavly }.
-async function gate({ wavly, mandate, agent, waiting }, name, purchase) {
-  const k = key(name, purchase);
+// Each ask gets a distinct waiting entry. Returns { allow: true, check } or { allow: false, message, wavly }.
+async function gate({ wavly, mandate, agent, waiting }, name, checkedSnapshot) {
+  if (!checkedSnapshot) return { allow: false, message: "TheWavly Guard could not read this order. Nothing was ordered.", wavly: { decision: "error" } };
+  const k = key(name, checkedSnapshot);
+  let reservation;
   try {
     // The same order again, after the user was asked
-    if (waiting.has(k)) {
-      const c = await wavly.checks.retrieve(waiting.get(k));
+    const entry = waiting.get(k);
+    if (entry?.creating)
+      return { allow: false, message: "Another call is checking this purchase. Wait for its result before retrying.", wavly: { decision: "stop" } };
+    if (entry) {
+      const c = await wavly.checks.retrieve(entry.id);
       const answer = c.approval?.status;
-      if (answer === "approved" && c.status === "held") { waiting.delete(k); return { allow: true, check: c }; }
-      if (answer === "pending") return { allow: false, message: "ASK FIRST: still waiting for the user's answer. Nothing was ordered. The approval link, for the user only (never open or submit it yourself): " + c.approval.url, wavly: { decision: "ask", check_id: c.id, approval_url: c.approval.url || null } };
+      // Compare and consume without yielding. A late retry owns neither the hold nor a newer ask.
+      if (waiting.get(k) !== entry || c.id !== entry.id)
+        return { allow: false, message: "STOP: This approval is no longer available to this call. Check the order status before retrying.", wavly: { decision: "stop", check_id: entry.id } };
+      if (answer === "pending") return { allow: false, message: "ASK FIRST: still waiting for the user's answer. Nothing was ordered." +
+        (c.approval.url ? " The approval link, for the user only (never open or submit it yourself): " + c.approval.url : ""), wavly: { decision: "ask", check_id: c.id, approval_url: c.approval.url || null } };
       waiting.delete(k);
+      if (answer === "approved" && c.status === "held") return { allow: true, check: c };
       return { allow: false, message: "STOP: the user did not approve this order (" + (answer || c.status) + "). Nothing was ordered. Do not retry.", wavly: { decision: "stop", check_id: c.id } };
     }
+    // Reserve before create. Only its caller may use a proceed check or publish an ask.
+    reservation = { creating: true };
+    waiting.set(k, reservation);
+    // Signing and retries may read the request later. Never pass references into the shop's mutable cart.
+    const purchase = JSON.parse(checkedSnapshot);
     const c = await wavly.checks.create({ mandate, purchase, ...(agent ? { agent } : {}) });
     const why = c.results.filter(r => r.result !== "match").map(r => r.label || r.field.replace(/_paise$/, "")).join(", ");
     if (c.decision === "proceed") return { allow: true, check: c };
     if (c.decision === "ask") {
-      waiting.set(k, c.id);
+      waiting.set(k, { id: c.id });
       return { allow: false, message: "ASK FIRST: this order goes beyond what the user approved (" + why + "). Nothing was ordered. " +
         (c.approval?.url ? "Send the user this link to approve or decline: " + c.approval.url + ". Only the user may open it: never open, fetch or submit it yourself" : "The user is being sent a link to approve or decline") + ". Once they approve, make the same call again.", wavly: { decision: "ask", check_id: c.id, approval_url: c.approval?.url || null, amount_paise: purchase.amount_paise } };
     }
@@ -161,6 +192,8 @@ async function gate({ wavly, mandate, agent, waiting }, name, purchase) {
   } catch (e) {
     // Fail closed: no answer from TheWavly means no order
     return { allow: false, message: "TheWavly could not check this order (" + String(e.message || e).slice(0, 120) + "), so it was not placed. Try again shortly.", wavly: { decision: "error" } };
+  } finally {
+    if (reservation && waiting.get(k) === reservation) waiting.delete(k);
   }
 }
 
@@ -192,7 +225,7 @@ const needMandate = (wavly, mandate) => {
 export function createGuard({ wavly, mandate, tools, callTool, agent, mode }) {
   needMandate(wavly, mandate);
   const watch = isWatch(mode, wavly);
-  const waiting = new Map(); // purchase key → check id, while the user is asked
+  const waiting = new Map(); // purchase key → in-flight creation or current ask
 
   return {
     guards: name => Object.prototype.hasOwnProperty.call(tools || {}, name),
@@ -213,8 +246,27 @@ export function createGuard({ wavly, mandate, tools, callTool, agent, mode }) {
         return { allow: true, check: await watchGate({ wavly, mandate, agent }, purchase) };
       }
       if (!purchase) return { allow: false, result: refuse("TheWavly Guard could not read the item and amount of this order. Nothing was ordered.", { decision: "error" }) };
-      const g = await gate({ wavly, mandate, agent, waiting }, name, purchase);
-      return g.allow ? g : { allow: false, result: refuse(g.message, g.wavly) };
+      const checkedSnapshot = snapshot(purchase);
+      const g = await gate({ wavly, mandate, agent, waiting }, name, checkedSnapshot);
+      if (!g.allow) return { allow: false, result: refuse(g.message, g.wavly) };
+      // The resolve tool is the shop's own cart. Read it again at the order boundary, after an approval may have waited.
+      let final = null;
+      try {
+        let latest = null;
+        if (spec.resolve) {
+          const rargs = Object.fromEntries(Object.entries(spec.resolve.arguments || {}).map(([k, path]) => [k, value(path, { args })]));
+          const r = await callTool(spec.resolve.tool, rargs);
+          if (r?.isError) throw new Error("the shop could not read the cart");
+          latest = resultData(r);
+        }
+        final = buildPurchase(spec.purchase, { args, resolved: latest });
+      } catch {}
+      const problem = boundaryProblem(g.check, checkedSnapshot, final);
+      if (problem) {
+        await cancelHeld(wavly, g.check);
+        return { allow: false, result: refuse(problem, { decision: "stop", check_id: g.check.id }) };
+      }
+      return g;
     },
 
     // After the real tool ran: report the outcome so budgets stay right, and give the agent the receipt link
@@ -318,10 +370,22 @@ export function guardFunction(fn, { wavly, mandate, purchase, reference, payment
     if (spec && spec.amount_paise === undefined && spec.amount_rupees !== undefined) { spec.amount_paise = Math.round(Number(spec.amount_rupees) * 100); delete spec.amount_rupees; }
     if (!spec || typeof spec.item !== "string" || !spec.item || !Number.isInteger(spec.amount_paise) || spec.amount_paise <= 0)
       return refusal("TheWavly Guard could not read the item and amount of this order. Nothing was ordered.", { decision: "error" });
-    const g = await gate({ wavly, mandate, agent, waiting }, label, spec);
+    const checkedSnapshot = snapshot(spec);
+    const g = await gate({ wavly, mandate, agent, waiting }, label, checkedSnapshot);
     if (!g.allow) return refusal(g.message, g.wavly);
     let result;
     const headers = await headersFor(wavly, g.check, agent);
+    let final = null;
+    try {
+      const latest = await purchase(...args);
+      final = latest && typeof latest === "object" ? { ...latest } : null;
+      if (final && final.amount_paise === undefined && final.amount_rupees !== undefined) { final.amount_paise = Math.round(Number(final.amount_rupees) * 100); delete final.amount_rupees; }
+    } catch {}
+    const problem = boundaryProblem(g.check, checkedSnapshot, final);
+    if (problem) {
+      await cancelHeld(wavly, g.check);
+      return refusal(problem, { decision: "stop", check_id: g.check.id });
+    }
     try { result = await current.run({ check: g.check, headers }, () => fn(...args)); }
     catch (e) { try { await wavly.checks.reportOutcome(g.check.id, { status: "failed" }); } catch {} throw e; }
     // The same rule for a payment request the function returns (its string, or a upi:// link anywhere in its result)

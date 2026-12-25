@@ -14,7 +14,7 @@ import { createSandbox, SandboxError } from "./sandbox.mjs";
 
 // Amounts are given in the currency's main unit (rupees, dollars) and sent in its smallest unit (paise, cents)
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
-export const SERVER_VERSION = "0.3.0";
+export const SERVER_VERSION = "0.4.0";
 // MCP protocol versions this server speaks. It uses only tools, which are the same in each.
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const paise = amount => Math.round(Number(amount) * 100);
@@ -79,9 +79,9 @@ const WATCH_REPORT = { name: "wavly_watch_report", title: "Summarise watch-only 
   inputSchema: { type: "object", additionalProperties: false, properties: { days: { type: "integer", minimum: 1, maximum: 90, description: "How many days back to look, from 1 to 90. The default is 7." } } } };
 export function toolsFor(mode = "enforce") {
   if (mode !== "watch") return TOOLS;
-  // In watch mode a check TheWavly could not record has no id, so reporting it without one is allowed (nothing to record)
+  // In watch mode a check TheWavly could not record has no id, so reporting it with none, null or "" is allowed (nothing to record)
   const watchTool = t => t.name === "wavly_check_purchase" ? { ...t, description: WATCH_CHECK }
-    : t.name === "wavly_report_payment" ? { ...t, inputSchema: { ...t.inputSchema, required: ["status"] } } : t;
+    : t.name === "wavly_report_payment" ? { ...t, inputSchema: { ...t.inputSchema, required: ["status"], properties: { ...t.inputSchema.properties, check_id: { type: ["string", "null"], description: "The id wavly_check_purchase returned, or null if it returned none" } } } } : t;
   return [...TOOLS.map(watchTool), WATCH_REPORT];
 }
 

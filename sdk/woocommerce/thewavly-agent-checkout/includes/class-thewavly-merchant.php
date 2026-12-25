@@ -263,16 +263,21 @@ class TheWavly_Merchant {
 			}
 			return array( (int) wp_remote_retrieve_response_code( $res ), json_decode( wp_remote_retrieve_body( $res ), true ) );
 		}
+		// PHP 7 cURL handles are resources; PHP 8 uses objects.
 		$ch = curl_init( $url );
 		curl_setopt_array( $ch, array( CURLOPT_POST => true, CURLOPT_POSTFIELDS => $json, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_HTTPHEADER => array_merge( array( 'Content-Type: application/json', 'User-Agent: thewavly-woocommerce/0.1' ), array_map( function ( $k, $v ) { return $k . ': ' . $v; }, array_keys( $headers ), $headers ) ) ) );
 		$text = curl_exec( $ch );
 		if ( false === $text ) {
 			$error = curl_error( $ch );
-			curl_close( $ch );
+			if ( is_resource( $ch ) ) {
+				curl_close( $ch );
+			}
 			throw new RuntimeException( $error );
 		}
 		$status = (int) curl_getinfo( $ch, CURLINFO_HTTP_CODE );
-		curl_close( $ch );
+		if ( is_resource( $ch ) ) {
+			curl_close( $ch );
+		}
 		return array( $status, json_decode( $text, true ) );
 	}
 }

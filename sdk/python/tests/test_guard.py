@@ -4,11 +4,15 @@ The live tests run when WAVLY_TEST_BASE_URL and WAVLY_TEST_KEY (a test key) are 
 """
 import asyncio
 import inspect
+import io
+import json
 import os
 import sys
+import threading
 import time
 import unittest
 import urllib.request
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from thewavly import Wavly  # noqa: E402
@@ -101,6 +105,392 @@ class Offline(unittest.TestCase):
             Wavly("sk_test_x", mode="shadow")
 
 
+class Boundary(unittest.TestCase):
+    def setUp(self):
+        self.cart = {"item": "Food order", "amount_paise": 56100, "terms": {"refundable": True}}
+        self.purchase = Mock(return_value=self.cart)
+        self.orders = []
+        self.check = {"id": "chk_1", "decision": "proceed", "status": "held", "hold_expires_at": int(time.time()) + 60}
+        self.requests = []
+        self.client = Wavly("sk_test_x", opener=self.respond, max_retries=0)
+
+    def respond(self, req, timeout):
+        self.requests.append((req.selector, json.loads(req.data) if req.data else None))
+        return io.BytesIO(json.dumps(self.check).encode())
+
+    def order(self, cart_id):
+        self.orders.append(cart_id)
+        return "paid"
+
+    def tool(self, **options):
+        return guard(self.client, mandate="mdt_x", purchase=self.purchase, **options)(self.order)
+
+    def assert_blocked(self, result):
+        self.assertEqual(self.orders, [])
+        self.assertEqual((result["ordered"], result["decision"], result["check_id"]), (False, "stop", "chk_1"))
+        self.assertEqual(self.requests[-1], ("/v1/checks/chk_1/outcome", {"status": "cancelled"}))
+        self.assertEqual(len(self.requests), 2)
+
+    def test_changed_terms_during_check(self):
+        def respond(req, timeout):
+            response = self.respond(req, timeout)
+            self.cart["terms"] = {"refundable": False}
+            return response
+        self.client._open = respond
+        self.assert_blocked(self.tool()("c1"))
+
+    def test_in_place_mutation_during_check(self):
+        def respond(req, timeout):
+            response = self.respond(req, timeout)
+            self.cart["terms"]["refundable"] = False
+            return response
+        self.client._open = respond
+        self.assert_blocked(self.tool()("c1"))
+
+    def test_delayed_create_consumes_original_terms_even_if_cart_changes_back(self):
+        create = self.client.checks.create
+
+        def delayed(body):
+            self.cart["terms"]["refundable"] = False
+            try:
+                return create(body)
+            finally:
+                self.cart["terms"]["refundable"] = True
+
+        self.client.checks.create = delayed
+        self.assertEqual(self.tool()("c1"), "paid")
+        self.assertEqual(self.requests[0][1]["purchase"]["terms"], {"refundable": True})
+        self.assertEqual(self.orders, ["c1"])
+        self.assertEqual(self.purchase.call_count, 2)
+
+    def test_sdk_retry_reuses_serialized_bytes_and_idempotency_key(self):
+        attempts = []
+
+        def retry(req, timeout):
+            if req.selector == "/v1/checks":
+                attempts.append((req.data, req.get_header("Idempotency-key")))
+                if len(attempts) == 1:
+                    self.cart["terms"]["refundable"] = False
+                    raise ConnectionError("retry")
+                self.cart["terms"]["refundable"] = True
+            return self.respond(req, timeout)
+
+        self.client = Wavly("sk_test_x", opener=retry, max_retries=1)
+        with patch("thewavly.time.sleep"):
+            self.assertEqual(self.tool()("c1"), "paid")
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertTrue(attempts[0][1])
+        self.assertEqual(json.loads(attempts[0][0])["purchase"]["terms"], {"refundable": True})
+        self.assertEqual(self.orders, ["c1"])
+
+    def test_approved_retry_checks_again_after_header_lookup(self):
+        self.check.update(decision="ask", status="awaiting_approval", approval={"status": "pending", "url": "/approve"})
+        pay = self.tool(agent="shopbot")
+        self.assertEqual(pay("c1")["decision"], "ask")
+        self.assertEqual(pay("c1")["decision"], "ask")
+        with patch.object(self.client.checks, "retrieve", side_effect=ConnectionError("offline")):
+            self.assertEqual(pay("c1")["decision"], "error")
+        self.assertEqual(self.purchase.call_count, 3)
+        self.assertEqual(self.orders, [])
+
+        def issue_token(check_id):
+            self.cart["terms"]["refundable"] = False
+            return {"token": "test"}
+
+        self.check.update(status="held", approval={"status": "approved"})
+        self.client.checks.payment_token = issue_token
+        result = pay("c1")
+        self.assertEqual(self.orders, [])
+        self.assertEqual((result["ordered"], result["decision"]), (False, "stop"))
+        self.assertEqual(self.requests[-2:], [("/v1/checks/chk_1", None), ("/v1/checks/chk_1/outcome", {"status": "cancelled"})])
+        self.assertEqual(self.purchase.call_count, 5)
+
+        self.cart["terms"]["refundable"] = True
+        self.check.update(id="chk_2", status="awaiting_approval", approval={"status": "pending"})
+        self.assertEqual(pay("c1")["check_id"], "chk_2")
+        self.assertEqual(self.requests[-1][0], "/v1/checks")
+        self.assertEqual(self.orders, [])
+
+    def test_wrong_check_cannot_claim_an_ask_and_denial_clears_it(self):
+        self.check.update(decision="ask", status="awaiting_approval", approval={"status": "pending"})
+        pay = self.tool()
+        self.assertEqual(pay("c1")["check_id"], "chk_1")
+        self.check.update(id="other", status="held", approval={"status": "approved"})
+        self.assertEqual(pay("c1")["decision"], "stop")
+        self.check.update(id="chk_1", status="declined", approval={"status": "declined"})
+        self.assertEqual(pay("c1")["decision"], "stop")
+        self.check.update(id="chk_2", status="awaiting_approval", approval={"status": "pending"})
+        self.assertEqual(pay("c1")["check_id"], "chk_2")
+        self.assertEqual([path for path, _ in self.requests],
+                         ["/v1/checks", "/v1/checks/chk_1", "/v1/checks/chk_1", "/v1/checks"])
+        self.assertEqual(self.orders, [])
+
+    def test_approved_retry_requires_a_live_hold(self):
+        for status in ("expired", "held"):
+            with self.subTest(status=status):
+                self.requests.clear()
+                self.check.update(decision="ask", status="awaiting_approval", approval={"status": "pending"})
+                pay = self.tool()
+                self.assertEqual(pay("c1")["decision"], "ask")
+                self.check.update(status=status, approval={"status": "approved"}, hold_expires_at=1)
+                result = pay("c1")
+                self.assertEqual(self.orders, [])
+                self.assertEqual((result["ordered"], result["decision"]), (False, "stop"))
+                self.assertIn("expired", result["message"])
+                if status == "held":
+                    self.assertEqual(self.requests[-1], ("/v1/checks/chk_1/outcome", {"status": "cancelled"}))
+                else:
+                    self.assertEqual(len(self.requests), 2, "the server already expired this hold")
+
+    def test_expiry_at_end_of_final_read(self):
+        self.check["hold_expires_at"] = 100
+        with patch("thewavly.guard.time.time", return_value=99) as clock:
+            def read(cart_id):
+                if self.purchase.call_count == 2:
+                    clock.return_value = 100
+                return self.cart
+            self.purchase.side_effect = read
+            result = self.tool()("c1")
+        self.assert_blocked(result)
+        self.assertIn("expired", result["message"])
+
+    def test_invalid_expiry_or_inactive_hold(self):
+        for expiry in (None, True, "9999999999", float("inf"), float("nan"), 1):
+            with self.subTest(expiry=expiry):
+                self.requests.clear()
+                self.check["hold_expires_at"] = expiry
+                self.assert_blocked(self.tool()("c1"))
+        self.requests.clear()
+        self.check.update(status="paid", hold_expires_at=int(time.time()) + 60)
+        self.assertEqual(self.tool()("c1")["decision"], "stop")
+        self.assertEqual(self.orders, [])
+        self.assertEqual(len(self.requests), 1, "do not cancel a paid check")
+
+    def test_final_read_failure_or_invalid_purchase_cancels(self):
+        for final in (ConnectionError("shop offline"), None, {"ordered": False},
+                      dict(self.cart, terms={"fee": object()}), dict(self.cart, amount_paise=False)):
+            with self.subTest(final=final):
+                self.requests.clear()
+                self.purchase.side_effect = [self.cart, final]
+                self.assert_blocked(self.tool()("c1"))
+
+    def test_check_and_cancellation_outages_never_place_an_order(self):
+        pay = self.tool()
+        with patch.object(self.client.checks, "create", side_effect=ConnectionError("offline")):
+            self.assertEqual(pay("c1")["decision"], "error")
+        self.purchase.side_effect = [self.cart, dict(self.cart, amount_paise=70000)]
+        with patch.object(self.client.checks, "report_outcome", side_effect=ConnectionError("offline")) as report:
+            result = pay("c1")
+        report.assert_called_once_with("chk_1", {"status": "cancelled"})
+        self.assertEqual((result["ordered"], result["decision"]), (False, "stop"))
+        self.assertEqual(self.orders, [])
+
+    def test_unserializable_purchase_never_reaches_check(self):
+        self.cart["terms"]["fee"] = float("nan")
+        self.assertEqual(self.tool()("c1")["decision"], "error")
+        self.assertEqual((self.requests, self.orders), ([], []))
+
+    def test_equivalent_normalized_purchase_keeps_receipt_and_reference(self):
+        self.purchase.side_effect = [{"item": "Food order", "terms": self.cart["terms"], "amount_rupees": "561"}, self.cart]
+        self.check["verify_url"] = "/verify#receipt"
+        pay = self.tool(reference=lambda result, cart_id: "ref-" + cart_id)
+        self.assertIn("/verify#receipt", pay("c1"))
+        self.assertEqual(self.orders, ["c1"])
+        self.assertEqual(self.requests[0][1]["purchase"], self.cart)
+        self.assertEqual(self.requests[-1][1], {"status": "paid", "payment_reference": "ref-c1"})
+        self.assertIsNone(current_check())
+
+    def test_watch_reads_once_and_leaves_result_unchanged(self):
+        self.check.update(mode="watch", decision="stop", status="watched", hold_expires_at=None, verify_url="/verify")
+        self.assertEqual(self.tool(mode="watch")("c1"), "paid")
+        self.purchase.assert_called_once_with("c1")
+        self.assertEqual(self.orders, ["c1"])
+        self.assertEqual(self.requests[0][1]["mode"], "watch")
+        self.assertEqual(self.requests[-1][1]["status"], "paid")
+
+
+class AsyncBoundary(Boundary):
+    def test_cancelled_final_read_releases_hold_and_propagates(self):
+        self.purchase.side_effect = [self.cart, asyncio.CancelledError()]
+        with self.assertRaises(asyncio.CancelledError):
+            self.tool()("c1")
+        self.assertEqual(self.orders, [])
+        self.assertEqual(self.requests[-1], ("/v1/checks/chk_1/outcome", {"status": "cancelled"}))
+
+    def tool(self, **options):
+        async def read(cart_id):
+            await asyncio.sleep(0)
+            return self.purchase(cart_id)
+
+        @guard(self.client, mandate="mdt_x", purchase=read, **options)
+        async def place_order(cart_id):
+            return self.order(cart_id)
+        return lambda cart_id: asyncio.run(place_order(cart_id))
+
+
+class ApprovalRetries(unittest.IsolatedAsyncioTestCase):
+    async def test_simultaneous_first_calls(self):
+        for asynchronous in (False, True):
+            for initial in ("ask", "proceed", "stop", "outage", "watch"):
+                with self.subTest(asynchronous=asynchronous, initial=initial):
+                    await self.first_calls(asynchronous, initial)
+
+    async def first_calls(self, asynchronous, initial):
+        entered, release = threading.Event(), threading.Event()
+        creates, orders, outcomes = [], [], []
+        client = Mock(agent=None)
+        held = {"status": "held", "hold_expires_at": time.time() + 60}
+        approved = False
+
+        def create(body):
+            amount = body["purchase"]["amount_paise"]
+            creates.append(amount)
+            check_id = "chk_%d" % len(creates)
+            if len(creates) == 1:
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("other calls blocked")
+                if initial == "outage":
+                    raise ConnectionError("offline")
+                if initial == "stop":
+                    return {"id": check_id, "decision": "stop"}
+            if body.get("mode") == "watch":
+                return {"id": check_id, "status": "watched"}
+            if amount == 30000 or initial == "proceed":
+                return {"id": check_id, "decision": "proceed", **held}
+            url = None if initial == "stop" else "/approve/" + check_id
+            return {"id": check_id, "decision": "ask", "approval": {"status": "pending", "url": url}}
+
+        def retrieve(check_id):
+            if approved:
+                return {"id": check_id, **held, "approval": {"status": "approved"}}
+            return {"id": check_id, "status": "awaiting_approval", "approval": {"status": "pending"}}
+
+        client.checks.create = create
+        client.checks.retrieve = retrieve
+        client.checks.report_outcome = lambda check_id, body: outcomes.append((check_id, body["status"]))
+
+        def order(cart_id):
+            orders.append((cart_id, current_check()["id"]))
+            return cart_id
+
+        async def async_order(cart_id):
+            return order(cart_id)
+
+        mode = "watch" if initial == "watch" else "enforce"
+        pay = guard(client, mandate="mdt_x", purchase=from_cart, mode=mode)(async_order if asynchronous else order)
+
+        async def call(cart_id="c1"):
+            return await pay(cart_id) if asynchronous else await asyncio.to_thread(pay, cart_id)
+
+        owner = asyncio.create_task(call())
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+            duplicate = await call()
+            self.assertEqual(await call("c2"), "c2")
+        finally:
+            release.set()
+        first = await owner
+        if initial == "watch":
+            self.assertEqual(creates, [56100, 56100, 30000])
+            self.assertEqual(len(orders), 3)
+            return
+        self.assertEqual(creates, [56100, 30000])
+        self.assertEqual((duplicate["ordered"], duplicate["decision"]), (False, "stop"))
+        self.assertNotIn("approval_url", duplicate)
+        self.assertNotIn("check_id", duplicate)
+        if initial == "proceed":
+            self.assertEqual(first, "c1")
+            self.assertEqual(await call(), "c1")
+            self.assertEqual(orders, [("c2", "chk_2"), ("c1", "chk_1"), ("c1", "chk_3")])
+        else:
+            self.assertEqual(first["decision"], "error" if initial == "outage" else initial)
+            ask = first if initial == "ask" else await call()
+            self.assertEqual(ask["decision"], "ask")
+            if initial == "stop":
+                self.assertNotIn("approval_url", ask)
+                self.assertNotIn("this link", ask["message"])
+            else:
+                self.assertEqual(ask["approval_url"], "/approve/" + ask["check_id"])
+            pending = await call()
+            self.assertEqual((pending["decision"], pending["check_id"]), ("ask", ask["check_id"]))
+            self.assertNotIn("approval_url", pending)
+            self.assertNotRegex(pending["message"], "None|/approve/")
+            self.assertEqual(orders, [("c2", "chk_2")])
+            approved = True
+            self.assertEqual(await call(), "c1")
+            self.assertEqual(orders, [("c2", "chk_2"), ("c1", ask["check_id"])])
+            replacement = await call()
+            self.assertEqual(replacement["decision"], "ask")
+            self.assertNotEqual(replacement["check_id"], ask["check_id"])
+        self.assertEqual(outcomes, [(check_id, "paid") for _, check_id in orders])
+
+    async def test_overlapping_retries_claim_one_approval(self):
+        for asynchronous in (False, True):
+            for late in (None, "approved", "declined"):
+                with self.subTest(asynchronous=asynchronous, late=late):
+                    await self.run_retries(asynchronous, late)
+
+    async def run_retries(self, asynchronous, late):
+        both = threading.Barrier(2, timeout=5)
+        release = threading.Event()
+        orders, outcomes, retrieved = [], [], []
+        client = Mock(agent=None)
+        held = {"status": "held", "hold_expires_at": time.time() + 60}
+        client.checks.create.side_effect = [
+            {"id": "a", "decision": "ask"},
+            {"id": "other", "decision": "proceed", **held},
+            {"id": "b", "decision": "ask"},
+        ]
+
+        def retrieve(check_id):
+            retrieved.append(check_id)
+            # Both workers must enter retrieve. In replacement cases, keep one there until B exists.
+            if check_id == "a" and both.wait() == 0 and late:
+                if not release.wait(5):
+                    raise TimeoutError("replacement ask never arrived")
+                if late == "declined":
+                    return {"id": check_id, "status": "declined", "approval": {"status": "declined"}}
+            return {"id": check_id, **held, "approval": {"status": "approved"}}
+
+        client.checks.retrieve = retrieve
+        client.checks.report_outcome = lambda check_id, body: outcomes.append((check_id, body["status"]))
+
+        def order(cart_id):
+            orders.append((cart_id, current_check()["id"]))
+            return "paid"
+
+        async def async_order(cart_id):
+            return order(cart_id)
+
+        pay = guard(client, mandate="mdt_x", purchase=from_cart)(async_order if asynchronous else order)
+
+        async def call(cart_id="c1"):
+            return await pay(cart_id) if asynchronous else await asyncio.to_thread(pay, cart_id)
+
+        self.assertEqual((await call())["check_id"], "a")
+        retries = [asyncio.create_task(call()) for _ in range(2)]
+        if late:
+            try:
+                await asyncio.wait(retries, return_when=asyncio.FIRST_COMPLETED)
+                self.assertEqual(await call("c2"), "paid")
+                self.assertEqual((await call())["check_id"], "b")
+            finally:
+                release.set()
+        results = await asyncio.gather(*retries)
+        self.assertEqual(retrieved, ["a", "a"])
+        self.assertEqual(results.count("paid"), 1)
+        refused = next(r for r in results if r != "paid")
+        self.assertEqual((refused["ordered"], refused["decision"], refused.get("check_id")), (False, "stop", "a"))
+        expected = [("c1", "a")]
+        if late:
+            self.assertEqual(await call(), "paid")
+            expected.extend([("c2", "other"), ("c1", "b")])
+        self.assertEqual(orders, expected)
+        self.assertEqual(outcomes, [(check_id, "paid") for _, check_id in expected])
+
+
 @unittest.skipUnless(BASE and KEY, "set WAVLY_TEST_BASE_URL and WAVLY_TEST_KEY to run against a live TheWavly instance")
 class Live(unittest.TestCase):
     def setUp(self):
@@ -138,6 +528,38 @@ class Live(unittest.TestCase):
             self.assertEqual(res.status, 200)
         self.assertRegex(pay("c1"), r"^Paid\n\nChecked by TheWavly before payment\. Proof for the user: .*/verify#")
         self.assertEqual(len(orders), 2)
+
+    def test_changed_cart_after_approval_releases_hold(self):
+        orders = []
+        terms = {"refundable": True}
+
+        async def purchase(cart_id):
+            return {**from_cart(cart_id), "terms": terms}
+
+        @guard(self.wavly, mandate=self.mandate(500), purchase=purchase)
+        async def place_order(cart_id):
+            orders.append(cart_id)
+
+        ask = asyncio.run(place_order("c1"))
+        req = urllib.request.Request(ask["approval_url"], data=b"decision=approve", method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req) as res:
+            self.assertEqual(res.status, 200)
+
+        retrieve = self.wavly.checks.retrieve
+
+        def change_cart(check_id):
+            check = retrieve(check_id)
+            terms["refundable"] = False
+            return check
+
+        with patch.object(self.wavly.checks, "retrieve", change_cart):
+            result = asyncio.run(place_order("c1"))
+        self.assertEqual(orders, [])
+        self.assertEqual((result["decision"], result["check_id"]), ("stop", ask["check_id"]))
+        checked = retrieve(ask["check_id"])
+        self.assertEqual(checked["purchase"]["terms"], {"refundable": True})
+        self.assertEqual((checked["status"], checked["payment"]["confirmation"]), ("released", "cancelled"))
 
     def test_async_functions_and_failures(self):
         @guard(self.wavly, mandate=self.mandate(600), purchase=from_cart)
