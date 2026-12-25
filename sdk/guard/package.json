@@ -4,8 +4,12 @@
   "description": "Make the TheWavly check impossible to skip: hold an MCP server's order and payment tools until TheWavly answers.",
   "type": "module",
   "main": "guard.mjs",
+  "types": "./guard.d.mts",
   "exports": {
-    ".": "./guard.mjs"
+    ".": {
+      "types": "./guard.d.mts",
+      "default": "./guard.mjs"
+    }
   },
   "bin": {
     "wavly-guard": "cli.mjs"
@@ -48,6 +52,7 @@
   },
   "files": [
     "guard.mjs",
+    "guard.d.mts",
     "cli.mjs",
     "wavly-client.mjs",
     "README.md",
