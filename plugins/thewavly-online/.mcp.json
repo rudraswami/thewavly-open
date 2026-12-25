@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "wavly": {
+      "type": "http",
+      "url": "https://thewavly.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${user_config.api_key}",
+        "X-Wavly-Mode": "${user_config.mode}"
+      }
+    }
+  }
+}
