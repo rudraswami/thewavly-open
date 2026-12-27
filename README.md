@@ -1,6 +1,6 @@
 # TheWavly: check an AI agent's purchase before it pays
 
-**TheWavly checks every purchase an AI agent tries to make against what the user approved, before the money moves.** The answer is one of three: **proceed**, **ask the user first**, or **stop**. Each answer is a signed receipt anyone can verify without trusting TheWavly.
+**TheWavly checks submitted proposed orders against operator-recorded rules.** It can return **proceed**, **ask**, or **stop**. The integrating checkout must compare the final order with the checked proposal and enforce the decision before payment. Authenticated API checks can return signed records; local and hosted keyless MCP checks are unsigned. A signed check does not itself prove payment or delivery.
 
 This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for JavaScript, Python, Go and Java, an offline receipt verifier and a purchase benchmark. Apache-2.0.
 
@@ -14,7 +14,7 @@ This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for Ja
 
 The MCP server runs with `npx`. You need Node 20 or newer.
 
-**Try it first, with no account.** Without a key the server runs as a sandbox: the same mandate rules, checked on your machine. Nothing is recorded or signed, there are no approval links and nothing is sent anywhere, so it is practice, not protection.
+**Try it first, with no account.** The local stdio server without a key is a sandbox on your machine. Checks stay in memory until restart, are unsigned, and have no approval links. It is practice, not protection. Hosted keyless MCP checks run on TheWavly's server and are unsigned.
 
 ```bash
 claude mcp add --transport stdio wavly -- npx -y @thewavly/mcp
