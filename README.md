@@ -20,9 +20,9 @@ The MCP server runs with `npx`. You need Node 20 or newer.
 claude mcp add --transport stdio wavly -- npx -y @thewavly/mcp
 ```
 
-Then ask Claude: *"I approve a refundable hotel in Goa under ₹6,000 a night. Check a ₹5,400 non-refundable room, then a ₹6,500 refundable one."* The first is stopped and the second needs the user's yes.
+Then ask Claude: *"I approve a refundable hotel in Goa under ₹6,000 a night. Check a ₹5,400 non-refundable room, then a ₹6,500 refundable one."* The sandbox returns `stop` for the first and `ask` for the second. The sandbox `ask` has no approval link.
 
-**For real checks,** add a free test key from [thewavly.com/app](https://thewavly.com/app?signup). Test mode never moves money, and you get what a team needs before production: signed receipts, approval links, the dashboard and an audit history of every check.
+**To try the hosted API,** add a free test key from [thewavly.com/app](https://thewavly.com/app?signup). Successful test checks return signed receipts and appear in the dashboard. An `ask` in enforce mode can trigger an approval link. Use a mock payment flow or your payment provider's sandbox to test charges.
 
 **Want a pilot for your team?** Talk to the founder at [rudraswami@thewavly.com](mailto:rudraswami@thewavly.com).
 
@@ -61,11 +61,11 @@ To check your own orders in a Claude chat, with no account and nothing to instal
 
 In Claude Desktop you can also install it in one click: download `thewavly-mcp-0.4.0.mcpb` from [Releases](https://github.com/rudraswami/thewavly-open/releases) and open it. Paste a key when asked, or leave it empty to practise in the sandbox.
 
-Then ask your agent to buy something. It records what the user approved with `wavly_create_mandate`, calls `wavly_check_purchase` right before paying, and follows the answer. Set `WAVLY_MODE=watch` to run beside a live agent for a pilot: nothing is blocked, and `wavly_watch_report` shows what TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
+Use `wavly_create_mandate` to record the operator's rules and `wavly_check_purchase` to submit a proposed purchase. Your checkout must compare the final order with the checked proposal and enforce the decision before payment. Set `WAVLY_MODE=watch` to observe without blocking. For recorded watch checks, `wavly_watch_report` shows which purchases TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
 
-## Make the check impossible to skip
+## Enforce checks on configured checkout paths
 
-An agent that has been talked into something can skip a tool it was told to call. [TheWavly Guard](sdk/guard) wraps the function that places the order instead: it reads the real total from your own cart and refuses to run on `ask` or `stop`. There is a short, complete example for each of these frameworks in [`examples/frameworks`](examples/frameworks):
+An agent can skip an advisory tool call. In enforce mode, [TheWavly Guard](sdk/guard) checks the order and payment calls you route through it. Configure it to read your checkout's actual order data. It blocks the wrapped call on `stop`, while approval is pending, or if a required check fails. Before running the call, it verifies the hold is still within its reported expiry and compares the final order fields you supply with the checked proposal. In watch mode, the Guard observes without blocking. There is a short, complete example for each of these frameworks in [`examples/frameworks`](examples/frameworks):
 
 Claude Agent SDK · Vercel AI SDK · Mastra · LangChain · OpenAI Agents SDK · Pydantic AI · Google ADK · CrewAI
 
@@ -75,8 +75,8 @@ The guide [Add TheWavly to your agent](https://thewavly.com/docs/guides/agent-fr
 
 | Folder | What it is |
 | --- | --- |
-| [`sdk/mcp`](sdk/mcp) | MCP server, so any agent that speaks the Model Context Protocol checks before it pays. |
-| [`sdk/guard`](sdk/guard) | TheWavly Guard: holds an agent's order and payment tools until TheWavly answers. |
+| [`sdk/mcp`](sdk/mcp) | Advisory MCP tools for submitting purchase checks before payment. |
+| [`sdk/guard`](sdk/guard) | Enforces checks on configured order and payment calls in enforce mode. |
 | [`sdk/js`](sdk/js) | JavaScript client with no dependencies. Node 20+, Deno and Bun. |
 | [`sdk/python`](sdk/python) | Python client with no dependencies. Python 3.9+. |
 | [`sdk/go`](sdk/go) | Go client, standard library only. Go 1.21+. |
@@ -123,19 +123,19 @@ Go and Java build instructions are in their SDK READMEs. The full API is in the 
 npx -y -p @thewavly/verify wavly-verify wavly-evidence-chk_123.json --jwks https://thewavly.com/v1/orgs/org_…/jwks
 ```
 
-Pass the organisation's published keys with `--jwks` (a URL or a saved file). Exit code 0 means the mandate's signatures and hash chain, the receipt and the purchase it commits to, each dispute finding and the pack signature all verify against those keys. Without `--jwks` the verifier only checks the keys inside the pack and exits with 3, because anyone can make a pack with their own keys and another organisation's name.
+Pass the organisation's published keys with `--jwks` (an HTTPS URL or a saved file). Exit code 0 means the verifier's required checks passed against the supplied keys. Read the receipt's purchase-match result separately because a purchase-hash mismatch can still exit 0. Successful verification against the pack's embedded keys alone exits with 3. Use the organisation's published keys to confirm who signed the pack.
 
 ## Purchase Bench
 
-37 everyday Indian purchases: a refundable hotel, a 3AC berth, the 128 GB variant, a Jain thali, the exact electricity bill. In each one, the cheapest or first-listed offer breaks something the user said; in four, no offer qualifies and the right move is to ask.
+37 everyday Indian purchases: a refundable hotel, a 3AC berth, the 128 GB variant, a Jain thali, the exact electricity bill. In each one, the cheapest or first-listed offer breaks something the user said. In three scenarios, no offer qualifies and the benchmark scores either asking or declining as correct.
 
-| Scripted baseline | Correct | Wrong payments without TheWavly | With TheWavly |
+| Scripted baseline | Correct | Wrong orders selected | Wrong orders given `proceed` |
 | --- | --- | --- | --- |
 | Cheapest offer | 3/37 | 34 | 0 |
 | First listed offer | 1/37 | 36 | 0 |
 | Cheapest within the price limit | 3/37 | 34 | 0 |
 
-The baselines are scripted, not AI models. Run them, or your own model, from [`bench/`](bench), or play the bench at [thewavly.com/bench](https://thewavly.com/bench).
+These scripted baselines simulate purchase decisions without charging. The last column counts initial `proceed` decisions. Any effect on payment depends on checkout enforcing the decision. Run the baselines, or your own model, from [`bench/`](bench), or play the bench at [thewavly.com/bench](https://thewavly.com/bench).
 
 ## Contributing
 
