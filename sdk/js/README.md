@@ -36,7 +36,7 @@ if (check.decision === "proceed") {
 } // on "stop", do not pay
 ```
 
-Every write carries an Idempotency-Key, which the SDK generates unless you pass one. So the SDK can retry 429, 5xx and network errors without applying a write twice.
+POST requests carry an Idempotency-Key, generated unless you pass one. Automatic retries of a single request reuse that key. For supported idempotent operations, retry the original key and unchanged body; a timeout or 5xx can leave the outcome unknown. Reconcile an uncertain payment attempt with the payment provider before creating another charge. See [API errors](https://thewavly.com/docs/api#errors).
 
 ## Watch mode, for a pilot
 

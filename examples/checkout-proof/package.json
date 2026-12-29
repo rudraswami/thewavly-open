@@ -1,0 +1,9 @@
+{
+  "name": "thewavly-checkout-proof-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=20"},
+  "scripts": {"test": "node checkout-proof.mjs"},
+  "dependencies": {"@thewavly/guard": "0.4.3", "@thewavly/mcp": "0.4.3"}
+}
