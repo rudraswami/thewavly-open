@@ -2,7 +2,7 @@
 
 Changes to the open packages: `@thewavly/sdk`, `@thewavly/mcp`, `@thewavly/verify`, `@thewavly/guard` and `@thewavly/merchant` on npm, `thewavly` on PyPI, and `io.github.rudraswami/wavly` on the MCP Registry.
 
-## 0.4.3 (unreleased)
+## 0.4.3
 
 Clarifies the Guard package, Python SDK and MCP bundle descriptions, and the README boundaries around submitted checks, checkout enforcement and the unsigned keyless sandbox.
 
