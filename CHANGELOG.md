@@ -2,6 +2,12 @@
 
 Changes to the open packages: `@thewavly/sdk`, `@thewavly/mcp`, `@thewavly/verify`, `@thewavly/guard` and `@thewavly/merchant` on npm, `thewavly` on PyPI, and `io.github.rudraswami/wavly` on the MCP Registry.
 
+## 0.4.3 (unreleased)
+
+Clarifies the Guard package, Python SDK and MCP bundle descriptions, and the README boundaries around submitted checks, checkout enforcement and the unsigned keyless sandbox.
+
+Aligns npm, Python, MCP server, bundle and registry metadata to 0.4.3; the registry entry points to @thewavly/mcp 0.4.3.
+
 ## 0.4.2 (MCP Registry entry only)
 
 - The MCP Registry entry `io.github.rudraswami/wavly` also lists TheWavly's hosted server, `https://thewavly.com/mcp` (Streamable HTTP), so clients and directories that read the registry can connect to a URL instead of installing a package. It has the same four tools as `@thewavly/mcp`. Without a key it is practice: purchases are compared on TheWavly's server and not stored. An optional `Authorization: Bearer` key gives recorded, signed checks, and an optional `X-Wavly-Mode: watch` header matches the package's `WAVLY_MODE`.
