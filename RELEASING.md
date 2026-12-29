@@ -27,7 +27,7 @@ After the first release, npm trusted publishing replaces the token: on each pack
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-Watch the run under Actions. A job that fails can be re-run from there; npm and PyPI refuse a version that is already published, so bump the version for any change after a package is out.
+Watch the run under Actions. The MCP Registry step waits for npm to show the new `@thewavly/mcp` version before it publishes, because the registry refuses a version npm doesn't show yet ([`scripts/publish-registry.sh`](scripts/publish-registry.sh)). A job that fails can be re-run from there; npm and PyPI refuse a version that is already published, so bump the version for any change after a package is out.
 
 ## A change to the MCP Registry entry only
 

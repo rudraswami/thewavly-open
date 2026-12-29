@@ -128,14 +128,6 @@ jobs:
           echo '6e2f799550cf843c6fd3350498d56cc49be3dc0af1e6237eb0e6435c7a9d5c05  publisher.tar.gz' | sha256sum --check
           tar -xzf publisher.tar.gz mcp-publisher
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - run: mcp-publisher login github-oidc
-      # The registry already holds a version published by hand (0.3.0 on 14 Dec), so a repeat of the same version is not a failure.
+      # Waits for npm to show the version, then publishes; a version already in the registry is not a failure
       - name: Publish to the MCP Registry
-        run: |
-          if ! out=$(mcp-publisher publish 2>&1); then
-            echo "$out"
-            echo "$out" | grep -qiE 'already (exists|published)|duplicate' || exit 1
-            echo "This version is already in the registry; nothing to do."
-          else
-            echo "$out"
-          fi
+        run: scripts/publish-registry.sh
