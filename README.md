@@ -1,6 +1,6 @@
 # TheWavly: check an AI agent's purchase before it pays
 
-**TheWavly checks submitted proposed orders against operator-recorded rules.** It can return **proceed**, **ask**, or **stop**. The integrating checkout must compare the final order with the checked proposal and enforce the decision before payment. Authenticated API checks can return signed records; local and hosted keyless MCP checks are unsigned. A signed check does not itself prove payment or delivery.
+**TheWavly checks an AI shopping agent’s proposed order against the purchase rules your checkout records.** It can return **proceed**, **ask**, or **stop**. The integrating checkout must compare the final order with the checked proposal and enforce the decision before payment. Authenticated API checks can return signed records. Local and hosted keyless MCP checks are unsigned. A signed check does not itself prove payment or delivery.
 
 This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for JavaScript, Python, Go and Java, an offline receipt verifier and a purchase benchmark. Apache-2.0.
 
@@ -9,6 +9,20 @@ This repository holds the open parts: an MCP server, TheWavly Guard, SDKs for Ja
   <br>
   <sub><a href="https://thewavly.com/demo/chat-shopping">Try it in your browser</a>: no signup, simulated data, no money moves.</sub>
 </p>
+
+## Can an AI shopping agent buy the wrong size at the right price?
+
+A shopper approves UK 9 shoes. The cart contains UK 10 for the same ₹1,800. With a ₹2,000 cap and the broad rule “Running shoes”, the local check returns `proceed`. Allow only the approved variant ID and the same swap returns `stop`.
+
+After cloning this repository, run the [four offline tests](tests/approved-cart.test.mjs) from its root with Node.js 22 or newer. No dependency install, API key or payment account is needed.
+
+```sh
+node --test tests/approved-cart.test.mjs
+```
+
+The fourth test changes the cart **after** a successful check. The example checkout compares the final order with the checked proposal and makes zero mock calls for the changed order. These are fictional orders and unsigned practice decisions. Your checkout must supply trustworthy product identifiers and enforce the decision.
+
+[Compare purchase controls](https://thewavly.com/ai-agent-purchase-controls) · [Run 20 fictional checkouts against your own code](https://thewavly.com/checkout-challenge#developer)
 
 ## Add it to your agent in one line
 
