@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/guard",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "description": "Require checks for configured guarded order and payment calls in enforce mode.",
   "type": "module",
   "main": "guard.mjs",

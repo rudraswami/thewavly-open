@@ -7,12 +7,12 @@
     "url": "https://github.com/rudraswami/thewavly-open",
     "source": "github"
   },
-  "version": "0.4.2",
+  "version": "0.4.3",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@thewavly/mcp",
-      "version": "0.4.1",
+      "version": "0.4.3",
       "transport": {
         "type": "stdio"
       },
