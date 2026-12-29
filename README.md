@@ -59,7 +59,7 @@ Then run `/thewavly:try-demo`. See [plugins/thewavly](plugins/thewavly).
 
 To check your own orders in a Claude chat, with no account and nothing to install, connect `https://thewavly.com/mcp/check`. See [TheWavly in Claude and ChatGPT](docs/claude-and-chatgpt.md).
 
-In Claude Desktop you can also install it in one click: download `thewavly-mcp-0.4.0.mcpb` from [Releases](https://github.com/rudraswami/thewavly-open/releases) and open it. Paste a key when asked, or leave it empty to practise in the sandbox.
+For Claude Desktop, use the npm configuration above for the current package. An older, separately versioned [0.4.0 Desktop bundle](https://github.com/rudraswami/thewavly-open/releases/tag/mcpb-0.4.0) is also available; it is not the 0.4.3 npm release.
 
 Use `wavly_create_mandate` to record the operator's rules and `wavly_check_purchase` to submit a proposed purchase. Your checkout must compare the final order with the checked proposal and enforce the decision before payment. Set `WAVLY_MODE=watch` to observe without blocking. For recorded watch checks, `wavly_watch_report` shows which purchases TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
 
@@ -70,6 +70,18 @@ An agent can skip an advisory tool call. In enforce mode, [TheWavly Guard](sdk/g
 Claude Agent SDK · Vercel AI SDK · Mastra · LangChain · OpenAI Agents SDK · Pydantic AI · Google ADK · CrewAI
 
 The guide [Add TheWavly to your agent](https://thewavly.com/docs/guides/agent-frameworks) walks through both.
+
+### Test the published Guard package offline
+
+A shopper approves a size M shirt for up to $20. Both M and L cost $18. The [checkout proof runner](examples/checkout-proof) uses published, pinned JavaScript Guard and local sandbox packages to test unchanged, wrong-size, missing-size, late-change, hold-expiry, unavailable-check and watch-mode cases with a mock capture callback.
+
+```sh
+cd examples/checkout-proof
+npm ci --ignore-scripts --no-audit --no-fund
+npm test -- --json
+```
+
+Run it locally before adapting it to your own checkout. No account or money is involved; a passing fixture is not certification. See the [browser checkout challenge](https://thewavly.com/checkout-challenge) for the expanded test flow.
 
 ## What's in this repository
 

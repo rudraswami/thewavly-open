@@ -16,7 +16,11 @@ async function rpc(method, params, given = {}) {
 const tool = async (name, args, given) => { const r = await rpc("tools/call", { name, arguments: args }, given); return { error: !!r.isError, text: r.content[0].text }; };
 
 const init = await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "thewavly-open-ci", version: "1" } });
-assert.match(init.instructions, /practice on TheWavly's server and nothing is stored/);
+// Check the specific privacy and practice boundaries, not the obsolete blanket “nothing is stored” claim.
+assert.match(init.instructions, /Hosted keyless practice compares submitted details without creating server-side purchase records/);
+assert.match(init.instructions, /Network-based rate limiting applies/);
+assert.match(init.instructions, /Your client may keep returned codes and replies/);
+assert.match(init.instructions, /Practice checks are unsigned and provide no approval link/);
 assert.deepEqual((await rpc("tools/list", {})).tools.map(t => t.name), ["wavly_create_mandate", "wavly_check_purchase", "wavly_get_check", "wavly_report_payment"]);
 
 const approval = { instruction: "A refundable hotel in Goa, up to ₹6,000 a night", approved_by: "demo-user", items: ["Hotel in Goa"], max_amount: 6000, conditions: [{ term: "refundable", equals: true, label: "a refundable room" }] };

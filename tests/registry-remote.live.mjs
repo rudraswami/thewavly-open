@@ -1,5 +1,5 @@
 // Checks each hosted server that server.json lists under "remotes" against the npm package it sits beside: the same tools,
-// the same answers without a key (practice, nothing stored) and the same refusal of a wrong key.
+// the same answers without a key (unsigned practice without server-side purchase records) and the same refusal of a wrong key.
 // Run before a registry release: node tests/registry-remote.live.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -25,17 +25,23 @@ for (const { url } of registry.remotes) {
     assert.deepEqual(tools.map(t => t.name), toolsFor(mode).map(t => t.name), mode);
   }
 
-  // Without a key: a practice approval and check, which say they were not stored
+  // Without a key: require the precise keyless practice disclosure, not a blanket “nothing stored” promise.
   const made = await call("wavly_create_mandate", { instruction: "Buy a black hoodie under $40", approved_by: "release check", items: ["black hoodie"], currency: "USD", max_amount: 40 });
   assert.ok(!made.isError, made.content[0].text);
   const mandate_id = made.content[0].text.match(/mdt_practice_[\w.-]*\w/)[0];
   const proceed = await call("wavly_check_purchase", { mandate_id, item: "black hoodie", amount: 38.5, merchant: "Acme" });
   assert.match(proceed.content[0].text, /^PROCEED\./);
-  assert.match(proceed.content[0].text, /not stored/);
+  assert.match(proceed.content[0].text, /without creating server-side purchase records/);
+  assert.match(proceed.content[0].text, /Network-based rate limiting applies/);
+  assert.match(proceed.content[0].text, /Your client may keep returned codes and replies/);
+  assert.match(proceed.content[0].text, /Practice checks are unsigned and provide no approval link/);
+  assert.match(proceed.content[0].text, /These checks do not appear in a dashboard or audit history/);
   const check_id = proceed.content[0].text.match(/chk_practice_[\w.-]*\w/)[0];
   assert.match((await call("wavly_check_purchase", { mandate_id, item: "black hoodie", amount: 92 })).content[0].text, /^ASK FIRST\./);
   assert.match((await call("wavly_get_check", { check_id })).content[0].text, /^PROCEED\./);
-  assert.match((await call("wavly_report_payment", { check_id, status: "paid", payment_reference: "release-check" })).content[0].text, /not stored/);
+  const reported = await call("wavly_report_payment", { check_id, status: "paid", payment_reference: "release-check" });
+  assert.ok(!reported.isError, reported.content[0].text);
+  assert.match(reported.content[0].text, /without creating server-side purchase records/);
 
   // A wrong key is refused, never treated as practice
   for (const authorization of ["Bearer sk_test_not_a_real_key", "Bearer abc"]) {
