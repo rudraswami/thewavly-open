@@ -25,6 +25,21 @@ ANTHROPIC_API_KEY=… node run.mjs --model claude-opus-5-5
 node run.mjs --model claude-sonnet-5-5 --effort low
 ```
 
+### Other models, fairly and on a budget
+
+Any model behind an OpenAI-compatible API (OpenAI, OpenRouter for Gemini, Llama, Mistral, DeepSeek and others, or a provider's own endpoint):
+
+```bash
+node run.mjs --chat-model <id> --base-url https://openrouter.ai/api/v1 --price-in 0.5 --price-out 2 --dry-run
+CHAT_API_KEY=… node run.mjs --chat-model <id> --base-url … --price-in 0.5 --price-out 2 --max-usd 3 --repeats 3
+```
+
+- Every model gets the same system prompt, the same three tools, the same offers and its provider's default temperature.
+- Each repeat shuffles the offers and gives them fresh IDs from a fixed seed (`--seed`), the same for every model, so position and ID can't favour one.
+- The result pools the repeats and gives a 95% interval. Two models whose intervals overlap shouldn't be called different.
+- Prices (US dollars per million tokens) are required, `--dry-run` prints the estimate without calling anything, and the run stops before the call that would pass `--max-usd`.
+- `tests/bench-models.test.mjs` at the repository root runs all of this against a stand-in API, with no network and no cost.
+
 Results go to `results/<agent>.json`, one row per scenario, with the agent's action, its reason, TheWavly's answer and token usage.
 
 **About the model runs:**
