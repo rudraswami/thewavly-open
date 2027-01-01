@@ -55,7 +55,26 @@ class TheWavly_Merchant {
 	}
 
 	public static function payee_key( $value ) {
-		return strtolower( trim( (string) $value ) );
+		$iban = self::iban( $value );
+		return null !== $iban ? $iban : strtr( trim( (string) $value ), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz' );
+	}
+
+	/** A bank account (IBAN) without its spaces, once its own check digits hold; null for anything else. */
+	private static function iban( $value ) {
+		$v = strtoupper( str_replace( array( ' ', "\u{00a0}", "\u{202f}" ), '', trim( (string) $value ) ) );
+		if ( ! preg_match( '/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/D', $v ) ) {
+			return null;
+		}
+		$r = 0;
+		foreach ( str_split( substr( $v, 4 ) . substr( $v, 0, 4 ) ) as $c ) {
+			$n = ctype_digit( $c ) ? (int) $c : ord( $c ) - 55;
+			$r = ( $r * ( $n > 9 ? 100 : 10 ) + $n ) % 97;
+		}
+		return 1 === $r ? $v : null;
+	}
+
+	private static function shown( $minor, $currency ) {
+		return ( 'INR' === $currency ? '₹' : $currency . ' ' ) . number_format( $minor / 100, 2, '.', '' );
 	}
 
 	private static function clean( $value, $max ) {
@@ -107,12 +126,14 @@ class TheWavly_Merchant {
 		}
 		$reasons = isset( $answer['reasons'] ) && is_array( $answer['reasons'] ) ? $answer['reasons'] : array();
 		$p       = isset( $answer['payment'] ) && is_array( $answer['payment'] ) ? $answer['payment'] : null;
-		if ( 'INR' !== strtoupper( (string) $currency ) ) {
-			$reasons[] = 'TheWavly approvals are in rupees; this order is in ' . $currency . '.';
-		}
+		$currency = strtoupper( (string) $currency );
 		if ( $p && ! empty( $p['valid'] ) ) {
-			if ( is_int( $amount_paise ) && isset( $p['max_amount_paise'] ) && $amount_paise > $p['max_amount_paise'] ) {
-				$reasons[] = 'The order total is more than the user approved (at most ₹' . number_format( $p['max_amount_paise'] / 100, 2, '.', '' ) . ').';
+			$approved = isset( $p['currency'] ) ? (string) $p['currency'] : 'INR';
+			// Amounts in two currencies cannot be compared, so a difference here is the only reason given about the amount.
+			if ( $approved !== $currency ) {
+				$reasons[] = 'The approval is in ' . $approved . ', and this order is in ' . $currency . '.';
+			} elseif ( is_int( $amount_paise ) && isset( $p['max_amount_paise'] ) && $amount_paise > $p['max_amount_paise'] ) {
+				$reasons[] = 'The order total is more than the user approved (at most ' . self::shown( $p['max_amount_paise'], $approved ) . ').';
 			}
 			if ( ! empty( $p['payee'] ) && $this->payees && ! in_array( self::payee_key( $p['payee'] ), $this->payees, true ) ) {
 				$reasons[] = 'The user approved paying ' . $p['payee'] . ', not this store.';
@@ -137,14 +158,15 @@ class TheWavly_Merchant {
 
 	/**
 	 * Redeem the token once, just before charging. Throws TheWavly_Merchant_Error when TheWavly refuses.
-	 * Repeating it with the same payment reference is safe.
+	 * Repeating it with the same payment reference is safe. $final_order is what the store is about to place: item,
+	 * quantity and, when they were checked, item_id, terms and deliver_to. TheWavly refuses it if anything changed.
 	 */
-	public function redeem( array $order, $amount_paise, $payment_reference, $payment = null, $release_key = null ) {
+	public function redeem( array $order, $amount_paise, $payment_reference, $payment = null, $release_key = null, $final_order = null, $currency = 'INR' ) {
 		if ( empty( $order['payment_token'] ) ) {
 			throw new InvalidArgumentException( 'The order carries no payment token.' );
 		}
 		if ( ! is_int( $amount_paise ) || $amount_paise <= 0 ) {
-			throw new InvalidArgumentException( 'amount_paise must be the whole number of paise about to be charged.' );
+			throw new InvalidArgumentException( 'amount_paise must be a whole number: the amount about to be charged, in the currency\'s smallest unit.' );
 		}
 		$reference = self::clean( (string) $payment_reference, 120 );
 		if ( ! $reference ) {
@@ -153,9 +175,12 @@ class TheWavly_Merchant {
 		if ( null === $payment ) {
 			$payment = $this->post( '/v1/payment_tokens/inspect', array( 'token' => $order['payment_token'] ) );
 		}
-		$body = array( 'token' => $order['payment_token'], 'amount_paise' => $amount_paise, 'payment_reference' => $reference, 'currency' => 'INR' );
+		$body = array( 'token' => $order['payment_token'], 'amount_paise' => $amount_paise, 'payment_reference' => $reference, 'currency' => strtoupper( (string) $currency ) );
 		if ( null !== $release_key ) {
 			$body['release_key_hash'] = rtrim( strtr( base64_encode( hash( 'sha256', $release_key, true ) ), '+/', '-_' ), '=' );
+		}
+		if ( is_array( $final_order ) && $final_order ) {
+			$body['order'] = $final_order;
 		}
 		// Send the payee back only when it is one of this store's
 		if ( ! empty( $payment['payee'] ) && ( ! $this->payees || in_array( self::payee_key( $payment['payee'] ), $this->payees, true ) ) ) {
@@ -209,7 +234,7 @@ class TheWavly_Merchant {
 		}
 		$reference = self::clean( (string) $payment_reference, 120 );
 		if ( ! is_int( $amount_paise ) || $amount_paise <= 0 || ! $reference ) {
-			throw new InvalidArgumentException( 'confirm needs the whole number of paise debited and the payment reference.' );
+			throw new InvalidArgumentException( 'confirm needs the amount debited, as a whole number in the currency\'s smallest unit, and the payment reference.' );
 		}
 		return $this->post( '/v1/payment_tokens/confirm', array( 'token' => (string) $payment_token, 'release_key' => (string) $release_key, 'amount_paise' => $amount_paise, 'payment_reference' => $reference ), $key );
 	}

@@ -2,6 +2,27 @@
 
 Changes to the open packages: `@thewavly/sdk`, `@thewavly/mcp`, `@thewavly/verify`, `@thewavly/guard` and `@thewavly/merchant` on npm, `thewavly` on PyPI, and `io.github.rudraswami/wavly` on the MCP Registry.
 
+## 0.5.0
+
+**Fixed**
+
+- An approval that ended (its hold ran out, or it was released, declined or stopped) no longer passes `compareUpiRequest` (`compare_upi_request` in Python, `CompareUpiRequest` in Go), even if its first answer was `proceed`. Update if you compare UPI requests with these functions.
+- Python: `thewavly.__version__` states the installed version. In 0.4.3 it said 0.4.1.
+- MCP server: amounts that are too large or smaller than one minor unit are refused instead of being rounded, and valid two-decimal amounts are no longer refused because of floating-point error.
+
+**`@thewavly/merchant`**
+
+- Takes orders in INR, USD, EUR, GBP, AUD, CAD, SGD and AED. Give the order's `currency`; without one, it is INR as before. An approval in one currency never pays an order in another.
+- `final_order` in `agentCheckout()` and `wavly.redeem()` sends the order you are about to place. If it changed after the user approved it, TheWavly refuses with `order_changed` and the payment token stays unused.
+- New `@thewavly/merchant/provider-kit`: the contract for connecting any payment provider, and a test kit that runs an adapter through the cases that lose money.
+
+**Clients**
+
+- Redeeming a payment token takes the final `order` in JavaScript, with types, and in Python. Go has `RedeemPaymentTokenForOrder` and Java an overload of `redeemPaymentToken`.
+- The local sandbox in `@thewavly/mcp` compares IBANs with or without spaces, and asks, instead of stopping, when a name differs only in its accents. The hosted API does the same.
+
+Amounts stay in the currency's smallest unit in the fields named `amount_paise`.
+
 ## 0.4.3
 
 Clarifies the Guard package, Python SDK and MCP bundle descriptions, and the README boundaries around submitted checks, checkout enforcement and the unsigned keyless sandbox.

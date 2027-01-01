@@ -55,9 +55,9 @@ The plugin is text and settings. It installs no program on your computer, and it
 - the result and payment reference Claude reports;
 - your key, if you added one.
 
-**Without a key**, TheWavly compares the order, answers and does not store it. The limits you set travel inside the approval's id, which stays in your Claude conversation. Practice looks at one purchase at a time, so it cannot hold a total budget. To limit abuse, a hash of the network address a check came from is counted and kept for up to a day. The web host logs that a request was made, not what was in it.
+Hosted keyless practice compares submitted purchase details against practice rules and keeps no server-side purchase records. The practice rules travel in the returned mandate ID, which can stay in your Claude conversation. Practice looks at one purchase at a time, so it cannot hold a total budget. Network-based rate limiting still applies.
 
-**With a key**, checks are stored in your TheWavly workspace until its owner deletes them.
+**With a key**, TheWavly stores check records in your workspace. The owner can delete the workspace and its operational records. End-user erasure redacts selected personal details while retaining parts of the purchase and audit records.
 
 It sends this nowhere else. Do not put names, phone numbers or card details in your request. TheWavly does not sell this data, show advertising or train AI models on it. See the [privacy notice](https://thewavly.com/privacy) and [terms](https://thewavly.com/terms). TheWavly is not meant for anyone under 18.
 

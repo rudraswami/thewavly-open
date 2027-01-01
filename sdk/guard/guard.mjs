@@ -110,7 +110,9 @@ export function compareUpiRequest(check, request) {
   const allowed = plain(check?.purchase) ? check.purchase : {}, want = str(allowed.payee) || "";
   const max = Math.max(0, Math.floor(num(allowed.amount_paise ?? check?.amount_paise)));   // below zero means nothing: zero
   const reasons = [];
-  if (!(check?.decision === "proceed" || check?.status === "held" || check?.status === "paid")) reasons.push("The check did not allow this payment.");
+  // An approval that ended (its hold ran out, or it was given back or withdrawn) allows nothing, whatever it once answered
+  const ended = ["expired", "released", "declined", "stopped"].includes(check?.status);
+  if (!((check?.decision === "proceed" && !ended) || check?.status === "held" || check?.status === "paid")) reasons.push("The check did not allow this payment.");
   if (amount === null) reasons.push("The request states no amount, so nothing limits what it takes.");
   else if (!Number.isFinite(max)) reasons.push("The check states no amount to compare it with.");   // fail closed
   else if (amount > max) reasons.push("It asks " + rs(amount) + ", " + rs(amount - max) + " more than the " + rs(max) + " checked.");

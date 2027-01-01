@@ -45,7 +45,7 @@ import logging
 
 __all__ = ["Wavly", "WavlyError", "DEFAULT_BASE_URL", "canonical", "sign_check", "key_proof", "key_id", "__version__"]
 _log = logging.getLogger("thewavly")
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 DEFAULT_BASE_URL = "https://thewavly.com"
 JSON = Dict[str, Any]
 
@@ -572,7 +572,10 @@ class Wavly:
         lim = num(allowed.get("amount_paise") if allowed.get("amount_paise") is not None else c.get("amount_paise"))
         mx = max(0, math.floor(lim)) if math.isfinite(lim) else None  # below zero means nothing: zero
         reasons = []
-        if not (c.get("decision") == "proceed" or c.get("status") in ("held", "paid")):
+        # An approval that ended (its hold ran out, or it was given back or withdrawn) allows nothing, whatever it once answered
+        status = c.get("status") if isinstance(c.get("status"), str) else None
+        ended = status in ("expired", "released", "declined", "stopped")
+        if not ((c.get("decision") == "proceed" and not ended) or status in ("held", "paid")):
             reasons.append("The check did not allow this payment.")
         if amount is None:
             reasons.append("The request states no amount, so nothing limits what it takes.")
@@ -666,9 +669,12 @@ class Wavly:
     @staticmethod
     def redeem_payment_token(token: str, amount_paise: int, payee: Optional[str] = None, merchant: Optional[str] = None,
                              payment_reference: Optional[str] = None, currency: str = "INR", base_url: str = DEFAULT_BASE_URL,
-                             opener: Optional[Callable[..., Any]] = None) -> JSON:
-        """Redeem exactly once, just before charging. TheWavly refuses a second use, a higher amount or another payee."""
-        body = {"token": token, "amount_paise": amount_paise, "payee": payee, "merchant": merchant, "payment_reference": payment_reference, "currency": currency}
+                             opener: Optional[Callable[..., Any]] = None, order: Optional[JSON] = None) -> JSON:
+        """Redeem exactly once, just before charging. TheWavly refuses a second use, a higher amount or another payee.
+
+        ``order`` is the final order you are about to place: ``item``, ``quantity`` and, when they were checked, ``item_id``,
+        ``terms`` and ``deliver_to``. If anything in it changed after the check, TheWavly refuses with ``order_changed``."""
+        body = {"token": token, "amount_paise": amount_paise, "payee": payee, "merchant": merchant, "payment_reference": payment_reference, "currency": currency, "order": order}
         return Wavly._public("/v1/payment_tokens/redeem", {k: v for k, v in body.items() if v is not None}, base_url, opener)
 
     @staticmethod

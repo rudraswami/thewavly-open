@@ -20,16 +20,27 @@ if (wavly.refuse(answer)) return refuse(answer.reasons);
 if (order && answer.accept) await wavly.redeem(order, { amount_paise: 54900, payment_reference: orderId }); // just before charging
 ```
 
-Set `payees` to the identifiers your store is paid at (UPI addresses, or the payee ids your provider uses). A token that names a payee is accepted only when that payee is one of yours; with no `payees` set, such tokens are refused.
+Set `payees` to the identifiers your store is paid at (UPI addresses, a bank account, or the payee ids your provider uses). A token that names a payee is accepted only when that payee is one of yours; with no `payees` set, such tokens are refused.
 
 `check` makes one call to `POST /v1/registry/verify`. It asks whether the agent is registered and has verified its website, and whether the token is valid and unused. It then adds the store's own checks:
 
 - the order total is no more than the user approved;
 - the payee the user approved is one of yours;
-- the order is in rupees;
+- the order is in the currency the user approved;
 - a test token is not used on a live store, unless you set `allowTest: true`.
 
 If TheWavly cannot be reached, the answer does not accept.
+
+Orders are in rupees unless you say otherwise: `wavlyMerchant({ currency: "EUR" })` for the store, or `{ amount_paise, currency }` for one order. INR, USD, EUR, GBP, AUD, CAD, SGD and AED are supported. `amount_paise` is always the currency's smallest unit, so 12995 is €129.95. Nothing is converted. For Razorpay and Cashfree, also list what your account can charge: `razorpayGateway({ currencies: ["EUR"], … })`.
+
+Pass `final_order` to `redeem`, read from your own cart, and TheWavly also refuses an order that changed after the user approved it, even at the same price:
+
+```js
+await wavly.redeem(order, { amount_paise: 54900, payment_reference: orderId,
+  final_order: { item: "Cotton shirt", quantity: 1, terms: { size: "M", returnable: true } } });
+```
+
+Send every detail that was checked: `order_fields` from inspecting the token names them. A change throws `order_changed` and leaves the token unused. `agentCheckout` takes the same `final_order`.
 
 `redeem` uses the token once, for the amount you are about to charge. Repeating it with the same `payment_reference` is safe. Using the token again for another order, for a higher amount or for another payee is refused. A redeemed order counts toward the agent's public track record.
 
@@ -90,6 +101,10 @@ For a Razorpay `payment.failed` or Cashfree `PAYMENT_FAILED_WEBHOOK` event, veri
 An explicit authentication refusal before creation releases the approval. A timeout, duplicate response, server error or malformed success leaves it held. An expired Cashfree order can still receive a late success. The SDK fetches its payment attempts. A pending attempt, missing evidence or a conflicting payment retains the hold. If all visible attempts have completed as failed, the SDK requests a final closure reference from the merchant’s provider reconciliation. An open or attempted Razorpay order remains held. If creation cannot be found, suspend further submission and obtain definitive provider confirmation that it was never accepted or can no longer be paid. The merchant back office can then call `confirmUnpaidCheckout({ ...options, order_id, evidence_reference })` with the provider's closure reference. A live payable or paid gateway result prevents this action. Keep this operation under an authorised merchant role. An earlier attempt failure or a single empty lookup is insufficient.
 
 Older integrations without a journal still receive `CheckoutPendingError` for an uncertain outcome. Their server can persist its private `error.recovery` record and pass that to `recoverCheckout` or replay `agentCheckout` with it. A journal is needed to survive a process loss before the response. Orders from people go directly to the gateway.
+
+## Any other payment provider
+
+Write an adapter with the same functions as `razorpayGateway` and run `providerCases` from `@thewavly/merchant/provider-kit` on it. It tests the ways money goes wrong, such as a second charge after a lost answer, with no network or account. The comment at the top of `provider-kit.mjs` lists what it needs, and [the guide](https://thewavly.com/docs/guides/payment-providers) explains each part.
 
 ## Pine Labs P3P
 

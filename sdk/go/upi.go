@@ -108,7 +108,9 @@ func CompareUpiRequest(check Object, request any) Object {
 	maxP := math.Max(0, math.Floor(lim)) // below zero means nothing: zero
 	reasons := []string{}
 	status := str(check["status"])
-	if !(str(check["decision"]) == "proceed" || status == "held" || status == "paid") {
+	// An approval that ended (its hold ran out, or it was given back or withdrawn) allows nothing, whatever it once answered
+	ended := status == "expired" || status == "released" || status == "declined" || status == "stopped"
+	if !((str(check["decision"]) == "proceed" && !ended) || status == "held" || status == "paid") {
 		reasons = append(reasons, "The check did not allow this payment.")
 	}
 	if amount == nil {

@@ -122,7 +122,9 @@ public final class WavlyTest {
       Map<String, String> h = Wavly.checkoutHeaders(signed, handle);
       check(handle.equals(h.get("Wavly-Agent")), "live: checkout headers");
       check(Boolean.FALSE.equals(Wavly.verifyOrder(base, handle, h.get("Wavly-Payment-Token")).get("accept")), "live: an agent without a proved website is not accepted");
-      check("paid".equals(Wavly.redeemPaymentToken(base, h.get("Wavly-Payment-Token"), 56100, null, "JAVA-ORDER-1").get("status")), "live: redeem once");
+      Map<String, Object> terms = Wavly.obj("veg", true, "note", "line1\nline2");
+      check(throwsAny(() -> Wavly.redeemPaymentToken(base, h.get("Wavly-Payment-Token"), 56100, null, "JAVA-ORDER-1", Wavly.obj("item", "Masala dosa kit", "quantity", 2, "terms", terms))), "live: an order that changed after the check is refused");
+      check("paid".equals(Wavly.redeemPaymentToken(base, h.get("Wavly-Payment-Token"), 56100, null, "JAVA-ORDER-1", Wavly.obj("item", "Masala dosa kit", "quantity", 1, "terms", terms)).get("status")), "live: redeem once");
       check(throwsAny(() -> Wavly.redeemPaymentToken(base, h.get("Wavly-Payment-Token"), 56100, null, "JAVA-ORDER-2")), "live: a token pays once");
       check(throwsAny(() -> Wavly.checkoutHeaders(Wavly.obj(), handle)), "a check without a token has no headers");
       System.out.println("live checks ran");

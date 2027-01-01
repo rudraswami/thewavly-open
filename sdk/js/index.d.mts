@@ -21,7 +21,7 @@ export declare class WavlyError extends Error {
 
 export interface Purchase {
   item: string;
-  /** The amount in paise (₹1 = 100 paise). */
+  /** The amount in the currency's smallest unit: paise for INR, cents for USD and EUR. */
   amount_paise: number;
   currency?: string;
   item_id?: string;
@@ -31,6 +31,16 @@ export interface Purchase {
   deliver_to?: string;
   reference?: string;
   terms?: Record<string, JSONValue>;
+  [field: string]: unknown;
+}
+
+/** The order as it was checked: the same fields, without the amount, currency, shop and payee, which are passed beside it. */
+export interface FinalOrder {
+  item?: string;
+  item_id?: string;
+  quantity?: number;
+  terms?: Record<string, JSONValue>;
+  deliver_to?: string;
   [field: string]: unknown;
 }
 
@@ -151,7 +161,7 @@ export declare class Wavly {
   static merchantInfo(storeUrl: string | URL, options?: { fetch?: typeof fetch; timeoutMs?: number }): Promise<JSONObject | null>;
   static verifyOrder(order: { agent: string; payment_token: string }, options?: { baseUrl?: string; fetch?: typeof fetch }): Res;
   static inspectPaymentToken(token: string, options?: { baseUrl?: string; fetch?: typeof fetch }): Res;
-  static redeemPaymentToken(token: string, details: { amount_paise: number; payee?: string; merchant?: string; payment_reference?: string; currency?: string }, options?: { baseUrl?: string; fetch?: typeof fetch }): Res;
+  static redeemPaymentToken(token: string, details: { amount_paise: number; payee?: string; merchant?: string; payment_reference?: string; currency?: string; /** The final order you are about to place. If it changed after the check, TheWavly refuses with order_changed. */ order?: FinalOrder }, options?: { baseUrl?: string; fetch?: typeof fetch }): Res;
   static releasePaymentToken(token: string, details?: { release_key?: string; reason?: string }, options?: { baseUrl?: string; fetch?: typeof fetch }): Res;
   static reportFulfilment(token: string, details?: JSONObject, options?: { baseUrl?: string; fetch?: typeof fetch }): Res;
   static signCheck(args: { privateKey: JsonWebKey; mandate: string; purchase: Purchase | JSONObject; jti?: string; iat?: number }): Promise<string>;

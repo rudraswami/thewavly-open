@@ -1,21 +1,28 @@
+import { CURRENCIES } from "./merchant.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const equal = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
-class GatewayError extends Error { constructor(gateway, status, body) { super(gateway + " answered " + status + (body?.error?.description || body?.message ? ": " + (body.error?.description || body.message) : "")); this.gateway = gateway; this.status = status; this.body = body; } }
+export class GatewayError extends Error { constructor(gateway, status, body) { super(gateway + " answered " + status + (body?.error?.description || body?.message ? ": " + (body.error?.description || body.message) : "")); this.gateway = gateway; this.status = status; this.body = body; } }
 
 function matchesProof(order, attempt, amount, currency, check) {
-  return !!order && amount === attempt.amount_paise && currency === "INR" && check === attempt.wavly.check;
+  return !!order && amount === attempt.amount_paise && currency === (attempt.currency || "INR") && check === attempt.wavly.check;
+}
+
+// The currencies an adapter will charge in: rupees unless the store says its provider account takes others
+function accepts(currencies) {
+  if (!Array.isArray(currencies) || !currencies.length || currencies.some(c => !CURRENCIES.includes(c))) throw new TypeError("currencies must list one or more of " + CURRENCIES.join(", "));
+  return [...currencies];
 }
 
 // Razorpay: POST /v1/orders with Basic auth; webhooks carry X-Razorpay-Signature, the hex HMAC-SHA256 of the raw body
-export function razorpayGateway({ keyId, keySecret, webhookSecret, baseUrl = "https://api.razorpay.com", fetch: f = globalThis.fetch } = {}) {
+export function razorpayGateway({ keyId, keySecret, webhookSecret, currencies = ["INR"], baseUrl = "https://api.razorpay.com", fetch: f = globalThis.fetch } = {}) {
   if (!keyId || !keySecret) throw new TypeError("razorpayGateway needs keyId and keySecret");
   const auth = { authorization: "Basic " + Buffer.from(keyId + ":" + keySecret).toString("base64") };
   return {
-    name: "razorpay",
-    async createOrder({ amount_paise, order_id, notes = {} }) {
+    name: "razorpay", currencies: accepts(currencies),
+    async createOrder({ amount_paise, currency = "INR", order_id, notes = {} }) {
       const res = await f(baseUrl + "/v1/orders", { method: "POST", headers: { "content-type": "application/json", ...auth },
-        body: JSON.stringify({ amount: amount_paise, currency: "INR", receipt: String(order_id).slice(0, 40), notes }) });
+        body: JSON.stringify({ amount: amount_paise, currency, receipt: String(order_id).slice(0, 40), notes }) });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new GatewayError("Razorpay", res.status, body);
       return body;
@@ -92,19 +99,19 @@ export function razorpayGateway({ keyId, keySecret, webhookSecret, baseUrl = "ht
 
 // Cashfree PG: POST /pg/orders with x-client-id, x-client-secret and x-api-version; webhooks carry x-webhook-signature,
 // the base64 HMAC-SHA256 of timestamp + raw body, keyed with the client secret
-export function cashfreeGateway({ clientId, clientSecret, environment = "production", apiVersion = "2023-08-01", baseUrl, fetch: f = globalThis.fetch } = {}) {
+export function cashfreeGateway({ clientId, clientSecret, environment = "production", currencies = ["INR"], apiVersion = "2023-08-01", baseUrl, fetch: f = globalThis.fetch } = {}) {
   if (!clientId || !clientSecret) throw new TypeError("cashfreeGateway needs clientId and clientSecret");
   const base = baseUrl || (environment === "sandbox" ? "https://sandbox.cashfree.com" : "https://api.cashfree.com");
   const auth = { "x-client-id": clientId, "x-client-secret": clientSecret, "x-api-version": apiVersion };
   return {
-    name: "cashfree",
+    name: "cashfree", currencies: accepts(currencies),
     validate({ customer }) {
       if (!customer?.customer_id || !customer?.customer_phone) throw new TypeError("Cashfree needs customer.customer_id and customer.customer_phone");
     },
-    async createOrder({ amount_paise, order_id, notes = {}, customer }) {
+    async createOrder({ amount_paise, currency = "INR", order_id, notes = {}, customer }) {
       if (!customer?.customer_id || !customer?.customer_phone) throw new TypeError("Cashfree needs customer.customer_id and customer.customer_phone");
       const res = await f(base + "/pg/orders", { method: "POST", headers: { "content-type": "application/json", ...auth },
-        body: JSON.stringify({ order_id: String(order_id), order_amount: Number((amount_paise / 100).toFixed(2)), order_currency: "INR", customer_details: customer, order_tags: notes }) });
+        body: JSON.stringify({ order_id: String(order_id), order_amount: Number((amount_paise / 100).toFixed(2)), order_currency: currency, customer_details: customer, order_tags: notes }) });
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new GatewayError("Cashfree", res.status, body);
       return body;
@@ -254,34 +261,38 @@ async function resumeExisting(options, attempt) {
   throw new CheckoutPendingError(attempt);
 }
 
-function fingerprint(order, amount, customer, notes) {
+// The currency is part of the checkout only when it is not rupees, so records saved before it existed still match
+function fingerprint(order, amount, currency, customer, notes, final_order) {
   const normalize = v => v && typeof v === "object" && !Array.isArray(v)
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, normalize(v[k])])) : v;
-  return createHash("sha256").update(JSON.stringify(normalize({ order, amount, customer, notes }))).digest("hex");
+  return createHash("sha256").update(JSON.stringify(normalize({ order, amount, ...(currency === "INR" ? {} : { currency }), customer, notes, ...(final_order ? { final_order } : {}) }))).digest("hex");
 }
 
-export async function agentCheckout({ wavly, gateway, journal, recovery, headers, amount_paise, order_id, notes = {}, customer }) {
-  if (!Number.isSafeInteger(amount_paise) || amount_paise <= 0) throw new TypeError("amount_paise must be a whole number of paise");
+// final_order, from your own cart, is compared with what the user approved before anything is charged: see redeem().
+export async function agentCheckout({ wavly, gateway, journal, recovery, headers, amount_paise, currency = wavly.currency || "INR", order_id, notes = {}, customer, final_order }) {
+  if (!Number.isSafeInteger(amount_paise) || amount_paise <= 0) throw new TypeError("amount_paise must be a whole number, in the currency's smallest unit");
+  // Before the approval is used: a provider that cannot charge this currency would only refuse afterwards
+  if (!(gateway.currencies || ["INR"]).includes(currency)) throw new TypeError(gateway.name + " is not set up to charge in " + currency + ". Set currencies on the gateway to those your account takes.");
   if (!order_id || !String(order_id).trim() || String(order_id).trim() !== String(order_id) || String(order_id).length > 120) throw new TypeError("order_id must be 1 to 120 characters");
   order_id = String(order_id);
   const order = wavly.read(headers);
   const options = { wavly, gateway, journal, order_id };
-  const key = fingerprint(order, amount_paise, customer, notes);
+  const key = fingerprint(order, amount_paise, currency, customer, notes, final_order);
   let attempt = journal ? await journal.get(gateway.name, order_id) : recovery;
   if (attempt && (attempt.gateway !== gateway.name || attempt.order_id !== order_id)) throw new Error("Mismatched checkout record.");
   if (!attempt) {
-    const answer = await wavly.check(order, { amount_paise });
+    const answer = await wavly.check(order, { amount_paise, currency });
     if (wavly.refuse(answer)) {
       // Another request may have redeemed this same order while verification was in flight.
       attempt = journal && await journal.get(gateway.name, order_id);
       if (!attempt) return { refused: true, reasons: answer.reasons, agent: answer.agent };
     } else {
-      gateway.validate?.({ customer, amount_paise, order_id });
+      gateway.validate?.({ customer, amount_paise, currency, order_id });
       if (!order || !answer.accept) {
-        const gatewayOrder = await gateway.createOrder({ amount_paise, order_id, notes, customer });
+        const gatewayOrder = await gateway.createOrder({ amount_paise, currency, order_id, notes, customer });
         return { refused: false, order_id, gateway_order: gatewayOrder, wavly: null, agent_order: !!order, accepted: false, reasons: answer.reasons };
       }
-      attempt = { gateway: gateway.name, order_id, amount_paise, fingerprint: key, state: "redeeming",
+      attempt = { gateway: gateway.name, order_id, amount_paise, currency, fingerprint: key, state: "redeeming",
         wavly: { payment_token: order.payment_token, agent: answer.agent?.handle || order.agent, release_key: "rlk_" + randomBytes(32).toString("base64url") } };
       if (journal && !await journal.insert(attempt)) attempt = await journal.get(gateway.name, order_id);
     }
@@ -291,7 +302,7 @@ export async function agentCheckout({ wavly, gateway, journal, recovery, headers
 
   let paid;
   try {
-    paid = await wavly.redeem(order, { amount_paise, payment_reference: order_id, releaseKey: attempt.wavly.release_key });
+    paid = await wavly.redeem(order, { amount_paise, currency, payment_reference: order_id, releaseKey: attempt.wavly.release_key, final_order });
   } catch (error) {
     if (error.code && [401, 403, 409, 410, 422].includes(error.status)) {
       await transition(journal, attempt, { ...attempt, state: "redemption_rejected" });
@@ -305,7 +316,7 @@ export async function agentCheckout({ wavly, gateway, journal, recovery, headers
   if (!await transition(journal, attempt, submitted)) return resumeExisting(options, submitted);
   let gatewayOrder;
   try {
-    gatewayOrder = await gateway.createOrder({ amount_paise, order_id, notes: { ...notes, wavly_check: proof.check, wavly_agent: String(proof.agent || "").slice(0, 80) }, customer });
+    gatewayOrder = await gateway.createOrder({ amount_paise, currency, order_id, notes: { ...notes, wavly_check: proof.check, wavly_agent: String(proof.agent || "").slice(0, 80) }, customer });
     if (!gatewayOrder || (gateway.reference && !gateway.reference(gatewayOrder)) || (gateway.matchesOrder && !gateway.matchesOrder(gatewayOrder, submitted)))
       throw new Error("Gateway returned no matching order confirmation.");
   } catch (error) {

@@ -15,4 +15,4 @@ export function placeOrderTool({ wavly, mandate, shop }) {
   });
 }
 
-// Use it:  await generateText({ model, tools: { place_order: placeOrderTool({ wavly, mandate, shop }) }, stopWhen: stepCountIs(5), prompt })
+// Use it:  await generateText({ model, tools: { place_order: placeOrderTool({ wavly, mandate, shop }) }, stopWhen: isStepCount(5), prompt })

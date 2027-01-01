@@ -14,10 +14,9 @@ import { createSandbox, SandboxError } from "./sandbox.mjs";
 
 // Amounts are given in the currency's main unit (rupees, dollars) and sent in its smallest unit (paise, cents)
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
-export const SERVER_VERSION = "0.4.0";
+export const SERVER_VERSION = "0.5.0";
 // MCP protocol versions this server speaks. It uses only tools, which are the same in each.
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const paise = amount => Math.round(Number(amount) * 100);
 const rupees = (p, cur = "INR") => !cur || cur === "INR" ? "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })
   : new Intl.NumberFormat("en-US", { style: "currency", currency: cur, maximumFractionDigits: 2, minimumFractionDigits: p % 100 ? 2 : 0 }).format(p / 100);
 const amountOf = (a, name, field) => {
@@ -25,9 +24,13 @@ const amountOf = (a, name, field) => {
   if (v === undefined || v === null) return undefined;
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) throw new ArgumentError(field + " must be a number above 0, in the mandate's currency (for example 12.5 for $12.50)");
-  // Every supported currency has two decimal places, so a third would be rounded away silently: say so instead
-  if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) throw new ArgumentError(field + " can have at most 2 decimal places (for example 12.5 or 12.50, not 12.505)");
-  return paise(n);
+  const scaled = n * 100, minor = Math.round(scaled);
+  if (!Number.isSafeInteger(minor)) throw new ArgumentError(field + " is too large to represent safely in whole minor units of the mandate's currency.");
+  // A valid two-decimal amount round-trips even when multiplying by 100 introduces floating-point error.
+  const roundTrips = minor / 100 === n;
+  if (!roundTrips && Math.abs(scaled - minor) > 1e-6) throw new ArgumentError(field + " is too far from a whole minor-unit amount. Use an amount such as 12.50 in the currency's main unit.");
+  if (minor < 1) throw new ArgumentError(field + " must round to at least one minor unit (for example, 0.01 in the currency's main unit)");
+  return minor;
 };
 
 // A mistake in a tool's arguments: it goes back to the agent as a sentence it can act on

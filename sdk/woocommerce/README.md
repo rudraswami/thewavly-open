@@ -10,7 +10,7 @@ A WordPress plugin that accepts an AI agent's order only when TheWavly verifies 
    - **Agent orders:**
      - start with *Record only*, which records verification results for agent orders;
      - switch to *Require TheWavly* once you have seen the notes.
-   - **Your payee identifiers:** the UPI IDs and domain you want agents to pay. An approval for anyone else is refused.
+   - **Your payee identifiers:** how you want agents to pay you: UPI IDs, a bank account (IBAN), your shop ID at your payment provider, or your domain. An approval for anyone else is refused.
    - **Test tokens:** keep this off on a live store.
 
 ## What happens at checkout
@@ -21,7 +21,7 @@ It works with the classic checkout, the block checkout and the Store API (`/wp-j
 2. Before payment is taken, the plugin asks TheWavly whether the agent is registered and verified, and whether the token is valid and unused. It then checks:
    - the order total is no more than the user approved;
    - the payee is one of yours;
-   - the order is in rupees.
+   - the order is in the currency the user approved (INR, USD, EUR, GBP, AUD, CAD, SGD or AED).
 3. If the order is accepted, the plugin redeems the token for the order total. It adds an order note naming the agent and the TheWavly check, with a link that verifies TheWavly's signed receipt. Keep it as evidence of the approval if the payment is disputed.
 4. If it is not accepted:
    - in *Require* mode the checkout fails with the reasons;
@@ -40,6 +40,18 @@ do_action( 'thewavly_gateway_order_closed_unpaid', $order_id, $provider_closure_
 ```
 
 The plugin records the reference, closes the WooCommerce payment path and returns the approval. It retries temporary release failures through WooCommerce Action Scheduler. A paid order retains its approval. The next purchase after a release needs a new approval.
+
+## Check the final order (optional)
+
+Return your final order from the `thewavly_final_order` filter and TheWavly refuses it if the item, quantity or terms changed after the customer approved, even at the same price:
+
+```php
+add_filter( 'thewavly_final_order', function ( $none, $order ) {
+	return array( 'item' => 'Cotton shirt', 'quantity' => 1, 'terms' => array( 'size' => 'M' ) ); // read these from $order
+}, 10, 2 );
+```
+
+Send every detail that was checked. An approval that requires the final order is refused without this filter.
 
 ## Tests
 

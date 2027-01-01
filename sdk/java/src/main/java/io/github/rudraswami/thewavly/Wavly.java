@@ -313,6 +313,16 @@ public final class Wavly {
     return publicPost(baseUrl, "/v1/payment_tokens/redeem", body);
   }
 
+  /**
+   * As above, with the final order you are about to place: item, quantity and, when they were checked, item_id, terms and
+   * deliver_to. If anything in it changed after the check, TheWavly refuses with order_changed and the token stays unused.
+   */
+  public static Map<String, Object> redeemPaymentToken(String baseUrl, String token, long amountPaise, String payee, String paymentReference, Map<String, Object> order) {
+    Map<String, Object> body = obj("token", token, "amount_paise", amountPaise, "payment_reference", paymentReference, "currency", "INR", "order", order);
+    if (payee != null) body.put("payee", payee);
+    return publicPost(baseUrl, "/v1/payment_tokens/redeem", body);
+  }
+
   /** For the store or provider that redeemed the token: report what happened to the order, with the release key. */
   public static Map<String, Object> reportFulfilment(String baseUrl, String token, String releaseKey, String status, Map<String, Object> extra) {
     Map<String, Object> body = new java.util.LinkedHashMap<>(extra == null ? Map.of() : extra);
@@ -400,7 +410,9 @@ public final class Wavly {
     Double lim = number(allowed.get("amount_paise") != null ? allowed.get("amount_paise") : check.get("amount_paise"));
     List<String> reasons = new ArrayList<>();
     Object status = check.get("status");
-    if (!("proceed".equals(check.get("decision")) || "held".equals(status) || "paid".equals(status))) reasons.add("The check did not allow this payment.");
+    // An approval that ended (its hold ran out, or it was given back or withdrawn) allows nothing, whatever it once answered
+    boolean ended = "expired".equals(status) || "released".equals(status) || "declined".equals(status) || "stopped".equals(status);
+    if (!(("proceed".equals(check.get("decision")) && !ended) || "held".equals(status) || "paid".equals(status))) reasons.add("The check did not allow this payment.");
     if (amount == null) reasons.add("The request states no amount, so nothing limits what it takes.");
     else if (lim == null) reasons.add("The check states no amount to compare it with.");   // fail closed
     else if (amount > Math.max(0, Math.floor(lim))) {   // below zero means nothing: zero

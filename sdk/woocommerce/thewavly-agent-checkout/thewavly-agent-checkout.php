@@ -3,7 +3,7 @@
  * Plugin Name:          TheWavly Agent Checkout
  * Plugin URI:           https://thewavly.com/developers#merchants
  * Description:          Accept orders from AI agents only when TheWavly verifies the agent and the user's approval. Each approval pays once, for no more than the user approved.
- * Version:              0.2.1
+ * Version:              0.3.0
  * Requires at least:    6.3
  * Requires PHP:         7.4
  * Requires Plugins:     woocommerce
@@ -76,7 +76,7 @@ final class TheWavly_Agent_Checkout {
 				),
 				'desc_tip' => __( 'Start with Record only, look at the notes on agent orders for a week, then switch to Require.', 'thewavly-agent-checkout' ) ),
 			array( 'type' => 'textarea', 'id' => 'thewavly_payees', 'default' => '', 'title' => __( 'Your payee identifiers', 'thewavly-agent-checkout' ),
-				'desc' => __( 'One per line: the UPI IDs and domain agents are told to pay, such as shop@okhdfc or myshop.in. An approval for another payee is refused. Leave empty to skip this check.', 'thewavly-agent-checkout' ) ),
+				'desc' => __( 'One per line: how agents are told to pay you, such as a UPI ID (shop@okhdfc), a bank account (IBAN), the shop ID your payment provider gave you, or your domain (myshop.com). An approval for another payee is refused. Leave empty to skip this check.', 'thewavly-agent-checkout' ) ),
 			array( 'type' => 'text', 'id' => 'thewavly_merchant', 'default' => '', 'title' => __( 'Store name agents use', 'thewavly-agent-checkout' ),
 				'desc' => __( 'Optional. When set, a token approved for another merchant is refused.', 'thewavly-agent-checkout' ) ),
 			array( 'type' => 'password', 'id' => 'thewavly_api_key', 'default' => '', 'title' => __( 'Your TheWavly key', 'thewavly-agent-checkout' ),
@@ -199,10 +199,13 @@ final class TheWavly_Agent_Checkout {
 					throw self::pending();
 				}
 			}
-			$paid = $wavly->redeem( array( 'payment_token' => $intent['token'] ), $intent['amount'], $intent['reference'], array( 'payee' => $intent['payee'] ), $intent['release_key'] );
+			// A store that wants TheWavly to compare the final order too returns it here: item, quantity and, when they were
+			// checked, item_id, terms and deliver_to. Nothing is sent unless the store adds this filter.
+			$final_order = apply_filters( 'thewavly_final_order', null, $order );
+			$paid = $wavly->redeem( array( 'payment_token' => $intent['token'] ), $intent['amount'], $intent['reference'], array( 'payee' => $intent['payee'] ), $intent['release_key'], $final_order, $intent['currency'] );
 		} catch ( TheWavly_Merchant_Error $e ) {
 			// Only explicit, authenticated API rejections are terminal. Transport errors and server failures may follow a commit.
-			if ( $e->status >= 400 && $e->status < 500 && in_array( $e->error_code, array( 'already_redeemed', 'token_replaced', 'not_payable', 'expired', 'redemption_conflict', 'amount_exceeds_token', 'payee_mismatch', 'currency_mismatch', 'merchant_mismatch', 'invalid_token' ), true ) ) {
+			if ( $e->status >= 400 && $e->status < 500 && in_array( $e->error_code, array( 'already_redeemed', 'token_replaced', 'not_payable', 'expired', 'redemption_conflict', 'amount_exceeds_token', 'payee_mismatch', 'currency_mismatch', 'merchant_mismatch', 'invalid_token', 'order_changed', 'final_order_required' ), true ) ) {
 				$order->update_meta_data( '_thewavly_redemption', 'rejected' ); $order->save();
 				return __( 'The approval for this order was refused. Start a new order with a new approval.', 'thewavly-agent-checkout' );
 			}

@@ -437,6 +437,17 @@ func RedeemPaymentToken(ctx context.Context, baseURL, token string, amountPaise 
 	return public(ctx, baseURL, "/v1/payment_tokens/redeem", body)
 }
 
+// RedeemPaymentTokenForOrder is RedeemPaymentToken with the final order you are about to place: item, quantity and, when
+// they were checked, item_id, terms and deliver_to. If anything in it changed after the check, TheWavly refuses with
+// order_changed and the token stays unused.
+func RedeemPaymentTokenForOrder(ctx context.Context, baseURL, token string, amountPaise int64, payee, paymentReference string, order Object) (Object, error) {
+	body := Object{"token": token, "amount_paise": amountPaise, "payment_reference": paymentReference, "currency": "INR", "order": order}
+	if payee != "" {
+		body["payee"] = payee
+	}
+	return public(ctx, baseURL, "/v1/payment_tokens/redeem", body)
+}
+
 // ReportFulfilment, for the store or provider that redeemed the token, reports what happened to the order, proven with
 // the release key the redemption returned. extra may hold items, amount_paise, carrier, tracking_reference, note.
 func ReportFulfilment(ctx context.Context, baseURL, token, releaseKey, status string, extra Object) (Object, error) {

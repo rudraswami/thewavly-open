@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -180,7 +181,10 @@ func TestLiveRegisteredAgent(t *testing.T) {
 	if err != nil || ans["accept"] != false {
 		t.Fatalf("an agent that has not proved its website is not accepted: %v %v", ans, err)
 	}
-	r, err := RedeemPaymentToken(ctx, base, h["Wavly-Payment-Token"], 56100, "", "GO-ORDER-1")
+	if _, err := RedeemPaymentTokenForOrder(ctx, base, h["Wavly-Payment-Token"], 56100, "", "GO-ORDER-1", Object{"item": "Masala dosa kit", "quantity": 2, "terms": Object{"veg": true}}); err == nil || !strings.Contains(err.Error(), "quantity") {
+		t.Fatalf("an order that changed after the check is refused: %v", err)
+	}
+	r, err := RedeemPaymentTokenForOrder(ctx, base, h["Wavly-Payment-Token"], 56100, "", "GO-ORDER-1", Object{"item": "Masala dosa kit", "quantity": 1, "terms": Object{"veg": true}})
 	if err != nil || r["status"] != "paid" {
 		t.Fatalf("redeem: %v %v", r, err)
 	}

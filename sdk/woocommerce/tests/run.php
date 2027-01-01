@@ -133,4 +133,11 @@ $out['discovery'] = $GLOBALS['shim']['sent'];
 do_action( 'woocommerce_settings_tabs_thewavly' );
 $out['settings'] = array_column( WC_Admin_Settings::$shown, 'id' );
 $out['tabs']     = apply_filters( 'woocommerce_settings_tabs_array', array() );
+// A store that sends its final order through the filter: two meals were ordered where one was approved, then the right one
+$quantity = 2;
+add_filter( 'thewavly_final_order', function ( $none, $order ) use ( &$quantity ) { return array( 'item' => 'Food order', 'quantity' => $quantity ); }, 10, 2 );
+$set( array() );
+$out['final_order_changed'] = $classic( $in['orders'][7], '561.00', '3001' );
+$quantity = 1;
+$out['final_order_ok'] = $classic( $in['orders'][8], '561.00', '3002' );
 echo json_encode( $out );

@@ -68,10 +68,11 @@ The rules are:
 | `deliver_to` | text | stop |
 | `currency` | `INR` | stop |
 | `require_agent_signature` | `true` | stop, if the check is unsigned |
+| `require_final_order` | `true` | not checked here: redeeming the payment token is refused unless the store sends the final order and it matches |
 | `conditions` | list of `{term, equals \| at_least \| at_most \| one_of}` | stop if `purchase.terms[term]` fails; ask if the agent did not send it |
 | `approval_ttl_seconds` | integer | — |
 
-Names (items, merchants, delivery text and string conditions) are compared after Unicode NFKC normalisation, trimming, collapsing spaces and lower-casing. UPI payees are compared as the payment network reads them: ASCII only, ignoring case and surrounding spaces, with no Unicode folding, so a look-alike such as `ｓｈａｒｍａ@okhdfc` never matches `sharma@okhdfc`. Payee ids from imported AP2 or Verifiable Intent mandates, which need not be UPI addresses, are compared as names. A purchase may carry `terms`: the terms the agent was shown, such as `{"refundable": true, "free_cancellation_hours": 48}`. They are part of the purchase the receipt hashes.
+Names (items, merchants, delivery text and string conditions) are compared after Unicode NFKC normalisation, trimming, collapsing spaces and lower-casing. An item, merchant or delivery text that then differs only in its accents (combining marks U+0300 to U+036F after NFD), such as `Zapateria Munoz` for `Zapatería Muñoz`, answers ask instead of stop; string conditions do not. UPI payees are compared as the payment network reads them: ASCII only, ignoring case and surrounding spaces, with no Unicode folding, so a look-alike such as `ｓｈａｒｍａ@okhdfc` never matches `sharma@okhdfc`. A payee that is an IBAN with valid check digits is compared without its spaces and ignoring case. Payee ids from imported AP2 or Verifiable Intent mandates, which need not be UPI addresses, are compared as names. A purchase may carry `terms`: the terms the agent was shown, such as `{"refundable": true, "free_cancellation_hours": 48}`. They are part of the purchase the receipt hashes.
 
 ### 2.2 Receipt (`typ: "receipt"`)
 

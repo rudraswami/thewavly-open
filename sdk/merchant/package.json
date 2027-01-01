@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/merchant",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Accept an AI agent's order only when TheWavly says the user approved it: verify the agent and redeem its payment token once.",
   "type": "module",
   "main": "merchant.mjs",
@@ -8,7 +8,8 @@
     ".": "./merchant.mjs",
     "./gateways": "./gateways.mjs",
     "./checkout-store": "./checkout-store.mjs",
-    "./p3p": "./p3p.mjs"
+    "./p3p": "./p3p.mjs",
+    "./provider-kit": "./provider-kit.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -53,6 +54,7 @@
     "gateways.mjs",
     "checkout-store.mjs",
     "p3p.mjs",
+    "provider-kit.mjs",
     "README.md",
     "LICENSE"
   ]

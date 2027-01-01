@@ -137,16 +137,22 @@ test("the MCP server checks tool arguments against the schema and says what to f
     toolCall(5, "wavly_check_purchase", { mandate_id: "m", item: "x", amount: Infinity }),
     { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "wavly_get_check", arguments: "chk_1" } },
     toolCall(7, "wavly_report_payment", { status: "paid" }),
-  ], 7);
+    toolCall(8, "wavly_create_mandate", { instruction: "x", approved_by: "u", items: ["Hotel"], currency: "USD", max_amount: 12.50 }),
+  ], 8);
   const text = id => replies.find(r => r.id === id).result;
   for (const id of [1, 2, 3, 4, 5, 6, 7]) assert.equal(text(id).isError, true, "call " + id);
   assert.match(text(1).content[0].text, /Unknown argument amout\. This tool takes mandate_id, item, amount/);
   assert.match(text(2).content[0].text, /check_id is required/);
   assert.match(text(3).content[0].text, /items must be a list/);
-  assert.match(text(4).content[0].text, /at most 2 decimal places/);
+  assert.match(text(4).content[0].text, /max_amount is too far from a whole minor-unit amount\. Use an amount such as 12\.50 in the currency's main unit\./);
   assert.match(text(5).content[0].text, /amount must be a number|amount is required/);   // JSON has no Infinity: it arrives as null
   assert.match(text(6).content[0].text, /arguments must be an object/);
   assert.match(text(7).content[0].text, /check_id is required/);
+  const valid = text(8);
+  assert.ok(!valid.isError, valid.content[0].text);
+  const { rules } = JSON.parse(valid.content[0].text.split("\n\n").at(-1));
+  assert.equal(rules.currency, "USD");
+  assert.equal(rules.max_amount_paise, 1250);
 });
 
 test("a plain-http WAVLY_BASE_URL is refused: the tools are listed, every call says which setting to fix, and the key is never echoed", async () => {

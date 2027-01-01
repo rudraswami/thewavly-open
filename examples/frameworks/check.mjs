@@ -2,14 +2,22 @@
 // stopped, the ₹561 cart (quoted ₹475) is held for the user, and once they approve the same call places the order.
 //   npm install && WAVLY_API_KEY=sk_test_… node check.mjs
 //   node check.mjs --only "Mastra,Claude Agent SDK"      # just these
-// It approves on the user's behalf, so it refuses live keys.
+// It needs a full-access test key: a restricted one cannot create the mandate, or is not shown the approval link.
+// It approves on the user's behalf, so it refuses live keys. A real agent must never do that.
 import assert from "node:assert/strict";
 import { Wavly } from "../../sdk/js/index.mjs";
 import { createShop } from "./shop.mjs";
 if (!/^sk_test_/.test(process.env.WAVLY_API_KEY || "")) { console.error("Set WAVLY_API_KEY to a test key (sk_test_…)"); process.exit(2); }
 const wavly = new Wavly(process.env.WAVLY_API_KEY, { baseUrl: process.env.WAVLY_BASE_URL || undefined });
-const mandate = async () => (await wavly.mandates.create({ instruction: "Two Oreo shakes from Demo Kitchen, up to ₹500", approved_by: "u1", rules: { items: ["Food order"], max_amount_paise: 50000, payees: ["demokitchen@okhdfc"] } })).id;
-const approve = url => fetch(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "decision=approve" });
+const needFullKey = () => { console.error("This key is restricted. Set WAVLY_API_KEY to a full-access test key: only that can create the mandate and see the approval link"); process.exit(2); };
+const mandate = async () => (await wavly.mandates.create({ instruction: "Two Oreo shakes from Demo Kitchen, up to ₹500", approved_by: "u1", rules: { items: ["Food order"], max_amount_paise: 50000, payees: ["demokitchen@okhdfc"] } })
+  .catch(e => { if (e.code === "insufficient_scope") needFullKey(); throw e; })).id;
+// The approval page answers 200 even when it could not record the answer, so the check itself is read back
+const approve = async ({ approval_url, check_id }) => {
+  const page = await fetch(approval_url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "decision=approve" });
+  const { approval } = await wavly.checks.retrieve(check_id);
+  assert.equal(approval?.status, "approved", "the approval was not recorded (the page answered " + page.status + ")");
+};
 // Each framework is loaded only when it runs, so --only needs only that framework installed
 const runners = {
   "Vercel AI SDK": async ctx => { const t = (await import("./vercel-ai.mjs")).placeOrderTool(ctx); return a => t.execute(a, { toolCallId: "c1", messages: [] }); },
@@ -37,7 +45,8 @@ for (const [name, make] of Object.entries(runners).filter(([n]) => !only || only
   assert.equal(stop.decision, "stop", name);
   const ask = await call({ cart_id: "cart_1" });
   assert.equal(ask.decision, "ask", name); assert.equal(shop.orders.length, 0, name);
-  await approve(ask.approval_url);
+  if (!ask.approval_url) needFullKey();
+  await approve(ask);
   const done = await call({ cart_id: "cart_1" });
   assert.equal(done.order_id, "ord_1", name + " " + JSON.stringify(done)); assert.match(done.wavly.verify_url, /\/verify#/);
   assert.equal(shop.orders.length, 1, name);
@@ -50,9 +59,12 @@ for (const [name, make] of Object.entries(runners).filter(([n]) => !only || only
 const skipped = [];
 const watching = new Wavly(process.env.WAVLY_API_KEY, { baseUrl: process.env.WAVLY_BASE_URL || undefined, mode: "watch", onWatchError: e => skipped.push(e) });
 for (const [name, make] of Object.entries(runners).filter(([n]) => !only || only.includes(n))) {
-  const shop = createShop(), call = await make({ wavly: watching, mandate: await mandate(), shop });
+  const shop = createShop(), id = await mandate(), call = await make({ wavly: watching, mandate: id, shop });
   assert.equal((await call({ cart_id: "cart_2" })).order_id, "ord_1", name + " watch");
   assert.equal((await call({ cart_id: "cart_1" })).order_id, "ord_2", name + " watch");
   assert.deepEqual(skipped.map(e => e.message), [], name + " watch: a check was skipped");
+  // Both orders went through, so what TheWavly would have said is only in its records
+  const { data } = await wavly.checks.list({ mandate: id, check_mode: "watch" });
+  assert.deepEqual(data.map(c => c.decision).sort(), ["ask", "stop"], name + " watch: expected one ask and one stop, recorded as watch-only checks");
   console.log("ok  " + name.padEnd(17) + " watch mode: both orders placed, each recorded as a watch-only check");
 }

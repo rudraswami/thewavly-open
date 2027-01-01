@@ -59,7 +59,7 @@ Then run `/thewavly:try-demo`. See [plugins/thewavly](plugins/thewavly).
 
 To check your own orders in a Claude chat, with no account and nothing to install, connect `https://thewavly.com/mcp/check`. See [TheWavly in Claude and ChatGPT](docs/claude-and-chatgpt.md).
 
-For Claude Desktop, use the npm configuration above for the current package. An older, separately versioned [0.4.0 Desktop bundle](https://github.com/rudraswami/thewavly-open/releases/tag/mcpb-0.4.0) is also available; it is not the 0.4.3 npm release.
+For Claude Desktop, use the npm configuration above for the current package. An older, separately versioned [0.4.0 Desktop bundle](https://github.com/rudraswami/thewavly-open/releases/tag/mcpb-0.4.0) is also available; it is not the current npm release.
 
 Use `wavly_create_mandate` to record the operator's rules and `wavly_check_purchase` to submit a proposed purchase. Your checkout must compare the final order with the checked proposal and enforce the decision before payment. Set `WAVLY_MODE=watch` to observe without blocking. For recorded watch checks, `wavly_watch_report` shows which purchases TheWavly would have asked about or stopped. Details are in the [MCP server README](sdk/mcp) and the [watch mode guide](https://thewavly.com/docs/guides/watch-mode).
 

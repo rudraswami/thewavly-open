@@ -44,8 +44,10 @@ const problem = (status, title, detail, extra = {}) => ({ action: "refused", sta
  * @param {"allow"|"refuse"} [o.withoutTheWavly="allow"]  a P3P payment that carries no TheWavly token
  * @param {(record: object) => Promise<void>} [o.onRedeemed]  save the record with the order BEFORE the debit; if it
  *   throws, the approval is given back and nothing is debited. Without it, a crash during the debit loses the release key.
+ * @param {object} [o.final_order]  the order you are about to place, from your own cart: { item, item_id, quantity, terms,
+ *   deliver_to }. If anything in it changed after the user approved, redeem() throws order_changed before any debit.
  */
-export async function p3pCheckout({ wavly, headers, chargeOptions, decide, withoutTheWavly = "allow", onRedeemed }) {
+export async function p3pCheckout({ wavly, headers, chargeOptions, decide, withoutTheWavly = "allow", onRedeemed, final_order }) {
   if (typeof decide !== "function") throw new TypeError("decide must be a function that calls p3p-server-sdk's decidePayment()");
   if (!["allow", "refuse"].includes(withoutTheWavly)) throw new TypeError('withoutTheWavly must be "allow" or "refuse"');
   const amount = chargeOptions?.amount;
@@ -64,13 +66,13 @@ export async function p3pCheckout({ wavly, headers, chargeOptions, decide, witho
   const reference = typeof chargeOptions.merchantOrderReference === "string" ? chargeOptions.merchantOrderReference : "";
   if (!reference || reference.length > 120 || reference !== reference.trim()) throw new TypeError("chargeOptions.merchantOrderReference is required (1 to 120 characters, no surrounding spaces): TheWavly binds the redemption to it, and P3P uses it as the debit's idempotency key");
 
-  const answer = await wavly.check(order, { amount_paise: amount.value });
+  const answer = await wavly.check(order, { amount_paise: amount.value, currency: "INR" });
   if (!answer.accept) {
     if (wavly.refuse(answer)) return problem(403, "Agent payment refused", answer.reasons.join(" ") || "TheWavly did not accept this agent payment.", { reasons: answer.reasons });
     return { ...(await decide()), wavly: { accepted: false, reasons: answer.reasons } }; // "label" mode: recorded, never blocked
   }
 
-  const paid = await wavly.redeem(order, { amount_paise: amount.value, payment_reference: reference });
+  const paid = await wavly.redeem(order, { amount_paise: amount.value, currency: "INR", payment_reference: reference, final_order });
   const record = { payment_token: order.payment_token, release_key: paid.release_key, check: paid.check, amount_paise: amount.value,
     payment_reference: reference, idempotency_key: reference, verify_url: paid.verify_url || null };
   if (onRedeemed) {

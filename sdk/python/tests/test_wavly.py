@@ -109,7 +109,10 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(c["decision"], "proceed")
         self.assertEqual(wavly.checks.create({"mandate": m["id"], "purchase": {"item": "Saree", "amount_paise": 249900, "payee": "sarees@okhdfc"}}, idempotency_key="py-order-1")["id"], c["id"])
         self.assertIn("payment_token", c)
-        redeemed = Wavly.redeem_payment_token(c["payment_token"]["token"], 249900, payee="sarees@okhdfc", payment_reference="RRN-PY", base_url=BASE)
+        with self.assertRaises(WavlyError) as changed:
+            Wavly.redeem_payment_token(c["payment_token"]["token"], 249900, payee="sarees@okhdfc", payment_reference="RRN-PY", base_url=BASE, order={"item": "Saree", "quantity": 2})
+        self.assertEqual(changed.exception.status, 409)
+        redeemed = Wavly.redeem_payment_token(c["payment_token"]["token"], 249900, payee="sarees@okhdfc", payment_reference="RRN-PY", base_url=BASE, order={"item": "Saree", "quantity": 1})
         self.assertEqual(redeemed["status"], "paid")
         with self.assertRaises(WavlyError) as again:
             Wavly.redeem_payment_token(c["payment_token"]["token"], 249900, payee="sarees@okhdfc", payment_reference="RRN-PY-2", base_url=BASE)

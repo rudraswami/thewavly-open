@@ -22,8 +22,22 @@ const norm = v => String(v ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").
 const vpaKey = v => String(v ?? "").trim().replace(/[A-Z]/g, c => c.toLowerCase());
 function samePayee(approved, actual) {
   if (VPA.test(String(approved).trim())) return VPA.test(String(actual ?? "").trim()) && vpaKey(approved) === vpaKey(actual);
+  const account = iban(approved);
+  if (account) return account === iban(actual);
   return norm(approved) === norm(actual);
 }
+// A bank account number, whatever its spacing and case, once its own check digits hold; null for anything else
+function iban(v) {
+  const s = String(v ?? "").trim().replace(/[ \u00a0\u202f]/g, "").replace(/[a-z]/g, c => c.toUpperCase());
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s)) return null;
+  let r = 0;
+  for (const c of s.slice(4) + s.slice(0, 4)) { const n = c >= "A" ? c.charCodeAt(0) - 55 : Number(c); r = (r * (n > 9 ? 100 : 10) + n) % 97; }
+  return r === 1 ? s : null;
+}
+// Names that differ only in their accents, such as "Zapatería Muñoz" and "Zapateria Munoz", ask the person
+const plain = v => norm(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
+const sameName = (approved, actual) => norm(approved) === norm(actual) ? "match" : plain(approved) && plain(approved) === plain(actual) ? "ask" : "stop";
+const anyName = (approved, actual) => { const r = approved.map(x => sameName(x, actual)); return r.includes("match") ? "match" : r.includes("ask") ? "ask" : "stop"; };
 
 const bad = (field, message) => new SandboxError(message, field);
 function text(v, field, max, required = true) {
@@ -120,14 +134,15 @@ function meets(c, x) {
  */
 export function evaluateRules(rules, p, usage = { spent_paise: 0, held_paise: 0, purchases: 0 }) {
   const r = [{ field: "mandate", expected: "active", actual: "active", result: "match" }];
-  r.push({ field: "item", expected: rules.items.includes("*") ? "any item" : rules.items.join(" or "), actual: p.item, result: rules.items.some(i => i === "*" || norm(i) === norm(p.item) || (p.item_id && norm(i) === norm(p.item_id))) ? "match" : "stop" });
+  r.push({ field: "item", expected: rules.items.includes("*") ? "any item" : rules.items.join(" or "), actual: p.item, result: rules.items.includes("*") || (p.item_id && rules.items.some(i => norm(i) === norm(p.item_id))) ? "match" : anyName(rules.items, p.item) });
   if (rules.max_quantity) r.push({ field: "quantity", expected: "at most " + rules.max_quantity, actual: p.quantity, result: p.quantity <= rules.max_quantity ? "match" : "stop" });
-  if (rules.merchants) r.push({ field: "merchant", expected: rules.merchants.join(" or "), actual: p.merchant, result: rules.merchants.some(x => norm(x) === norm(p.merchant)) ? "match" : "stop" });
+  if (rules.merchants) r.push({ field: "merchant", expected: rules.merchants.join(" or "), actual: p.merchant, result: anyName(rules.merchants, p.merchant) });
   if (rules.payees) r.push({ field: "payee", expected: rules.payees.join(" or "), actual: p.payee, result: rules.payees.some(x => samePayee(x, p.payee)) ? "match" : "stop" });
-  if (rules.deliver_to) r.push({ field: "deliver_to", expected: rules.deliver_to, actual: p.deliver_to, result: norm(rules.deliver_to) === norm(p.deliver_to) ? "match" : "stop" });
+  if (rules.deliver_to) r.push({ field: "deliver_to", expected: rules.deliver_to, actual: p.deliver_to, result: sameName(rules.deliver_to, p.deliver_to) });
   r.push({ field: "currency", expected: rules.currency, actual: p.currency, result: p.currency === rules.currency ? "match" : "stop" });
   for (const c of rules.conditions || []) {
-    const x = p.terms?.[c.term], shown = x === undefined ? "not provided" : x;
+    const x = p.terms && Object.hasOwn(p.terms, c.term) ? p.terms[c.term] : undefined;
+    const shown = x === undefined ? "not provided" : x;
     r.push({ field: "terms." + c.term, expected: describe(c), actual: shown, result: x === undefined ? "ask" : meets(c, x) ? "match" : "stop", ...(c.label ? { label: c.label } : {}) });
   }
   if (rules.min_amount_paise) r.push({ field: "min_amount_paise", expected: "at least " + rules.min_amount_paise, actual: p.amount_paise, result: p.amount_paise >= rules.min_amount_paise ? "match" : "stop" });

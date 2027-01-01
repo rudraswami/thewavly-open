@@ -18,6 +18,10 @@
 // answer so you can see which agent orders TheWavly would have stopped. Orders that declare no agent are not touched in
 // either mode.
 //
+// A store that does not charge in rupees says so once: wavlyMerchant({ currency: "EUR", ... }), or per order with
+// check(order, { amount_paise, currency }). amount_paise is always the currency's smallest unit: 12995 is €129.95. An
+// approval in another currency is refused; TheWavly never converts.
+//
 // Optional: pass apiKey, a secret key from your own TheWavly account (free). Redemptions are then recorded as made by an
 // independent store, which is what lets the agent's company show a publicly verifiable assurance level. The key is sent
 // only with redemptions, and only for a token in the same mode as the key (sk_live_ for live, sk_test_ for test).
@@ -35,7 +39,18 @@ export class WavlyMerchantError extends Error {
 }
 
 // A UPI address as UPI reads it: ASCII letters case-folded, nothing else. toLowerCase() would fold the Kelvin sign K into k.
-const payeeKey = v => String(v ?? "").trim().replace(/[A-Z]/g, c => c.toLowerCase());
+// A bank account (IBAN) with valid check digits is the same account however its groups are spaced.
+const payeeKey = v => iban(v) || String(v ?? "").trim().replace(/[A-Z]/g, c => c.toLowerCase());
+function iban(v) {
+  const s = String(v ?? "").trim().replace(/[ \u00a0\u202f]/g, "").replace(/[a-z]/g, c => c.toUpperCase());
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s)) return null;
+  let r = 0;
+  for (const c of s.slice(4) + s.slice(0, 4)) { const n = c >= "A" ? c.charCodeAt(0) - 55 : Number(c); r = (r * (n > 9 ? 100 : 10) + n) % 97; }
+  return r === 1 ? s : null;
+}
+// The currencies an approval can be in. All have two decimal places, so a smallest unit is always a hundredth.
+export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
+const shown = (minor, currency) => (currency === "INR" ? "₹" : currency + " ") + (minor / 100).toFixed(2);
 const header = (headers, name) => {
   if (!headers) return null;
   if (typeof headers.get === "function") return headers.get(name);
@@ -45,9 +60,10 @@ const header = (headers, name) => {
 };
 const clean = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
 
-export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchant = null, mode = "require", allowTest = false, apiKey = null, onKeyRefused = null, fetch: f = globalThis.fetch, timeoutMs = 10000 } = {}) {
+export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchant = null, currency: storeCurrency = "INR", mode = "require", allowTest = false, apiKey = null, onKeyRefused = null, fetch: f = globalThis.fetch, timeoutMs = 10000 } = {}) {
   if (!["require", "label"].includes(mode)) throw new TypeError('mode must be "require" or "label"');
   if (apiKey !== null && !/^sk_(live|test)_[\w-]{20,64}$/.test(String(apiKey))) throw new TypeError("apiKey must be a TheWavly secret key, sk_live_… or sk_test_…");
+  if (!CURRENCIES.includes(storeCurrency)) throw new TypeError("currency must be one of " + CURRENCIES.join(", "));
   const base = String(baseUrl).replace(/\/+$/, ""), mine = new Set(payees.map(payeeKey).filter(Boolean));
   const releaseKeys = new Map();   // payment token → release key, for redemptions made by this process
 
@@ -66,19 +82,20 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
 
   // TheWavly's answer, plus the store's own checks: the amount you will charge, the payee, and test tokens on a live store.
   // Never throws for a bad order: a failure to reach TheWavly is an answer that does not accept.
-  async function check(order, { amount_paise } = {}) {
+  async function check(order, { amount_paise, currency = storeCurrency } = {}) {
     if (!order) return { accept: true, agent_order: false, reasons: [], agent: null, payment: null, mode };
     let answer;
     try { answer = await post("/v1/registry/verify", { agent: order.agent || "", payment_token: order.payment_token || undefined }); }
     catch (e) { answer = { accept: false, agent: null, payment: null, reasons: ["TheWavly could not be reached, so the order was not verified" + (e.status ? " (" + e.status + ")" : "") + "."] }; }
     const reasons = [...(answer.reasons || [])], p = answer.payment;
     if (p?.valid) {
-      if (Number.isInteger(amount_paise) && amount_paise > p.max_amount_paise) reasons.push("The order total is more than the user approved (at most ₹" + (p.max_amount_paise / 100).toFixed(2) + ").");
+      // Amounts in two currencies cannot be compared, so a difference here is the only reason given about the amount
+      if ((p.currency || "INR") !== currency) reasons.push("The approval is in " + (p.currency || "INR") + ", and this order is in " + currency + ".");
+      else if (Number.isInteger(amount_paise) && amount_paise > p.max_amount_paise) reasons.push("The order total is more than the user approved (at most " + shown(p.max_amount_paise, p.currency || "INR") + ").");
       // A token that names a payee is good only at a store that is paid at that payee. A store that has not said where it
       // is paid cannot tell, so it does not accept: otherwise any store could take an approval meant for another.
       if (p.payee && !mine.has(payeeKey(p.payee))) reasons.push(mine.size ? "The user approved paying " + p.payee + ", not this store."
         : "The user approved paying " + p.payee + ". Set payees to the identifiers this store is paid at, so TheWavly can tell whether that is you.");
-      if (p.currency && p.currency !== "INR") reasons.push("The approval is for " + p.currency + ".");
       if (!p.livemode && !allowTest) reasons.push("The payment token is a test token.");
     }
     return { accept: answer.accept === true && reasons.length === 0, agent_order: true, reasons, agent: answer.agent || null, payment: p || null, mode };
@@ -91,9 +108,11 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
   // receipt and verify_url: keep them with the order as proof that the user approved it, for example against a dispute.
   // The store's own key, for a token in the same mode only: a live key never goes with a test token, or the other way
   const keyFor = token => { if (!apiKey) return null; try { const live = !!JSON.parse(Buffer.from(String(token).split(".")[1], "base64url")).livemode; return live === apiKey.startsWith("sk_live_") ? apiKey : null; } catch { return null; } };
-  async function redeem(order, { amount_paise, payment_reference, payee, releaseKey }) {
+  // final_order is what you are about to place, read from your own cart: { item, item_id, quantity, terms, deliver_to }. If
+  // anything in it changed after the user approved, TheWavly refuses with order_changed and the token stays unused.
+  async function redeem(order, { amount_paise, currency = storeCurrency, payment_reference, payee, releaseKey, final_order }) {
     if (!order?.payment_token) throw new TypeError("The order carries no payment token.");
-    if (!Number.isInteger(amount_paise) || amount_paise <= 0) throw new TypeError("amount_paise must be the whole number of paise about to be charged.");
+    if (!Number.isInteger(amount_paise) || amount_paise <= 0) throw new TypeError("amount_paise must be a whole number: the amount about to be charged, in the currency's smallest unit.");
     if (!clean(payment_reference, 120)) throw new TypeError("payment_reference is required, such as your order id.");
     // The token names the payee the user approved; send it back only when it is one of yours
     let to = payee;
@@ -106,7 +125,7 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
     // Store paid.release_key with the order and pass it as releaseKey when you retry from another process.
     const key = releaseKey || releaseKeys.get(order.payment_token) || "rlk_" + randomBytes(24).toString("base64url");
     releaseKeys.set(order.payment_token, key);
-    const body = { token: order.payment_token, amount_paise, payee: to, merchant: merchant || undefined, payment_reference: String(payment_reference).slice(0, 120), currency: "INR",
+    const body = { token: order.payment_token, amount_paise, payee: to, merchant: merchant || undefined, payment_reference: String(payment_reference).slice(0, 120), currency, order: final_order,
       release_key_hash: createHash("sha256").update(key).digest("base64url") };
     // The store's key is optional. If TheWavly refuses it (revoked, rotated, restricted or from a blocked address), the
     // sale goes ahead without it, as a redemption that simply does not count as independent. onKeyRefused hears about it.
@@ -127,7 +146,7 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
   async function confirm(order, { amount_paise, payment_reference, releaseKey } = {}) {
     if (!apiKey) throw new TypeError("confirm needs apiKey: your own TheWavly secret key.");
     if (!order?.payment_token) throw new TypeError("The order carries no payment token.");
-    if (!Number.isInteger(amount_paise) || amount_paise <= 0) throw new TypeError("amount_paise must be the whole number of paise actually debited.");
+    if (!Number.isInteger(amount_paise) || amount_paise <= 0) throw new TypeError("amount_paise must be a whole number: the amount actually debited, in the currency's smallest unit.");
     if (!clean(payment_reference, 120)) throw new TypeError("payment_reference is required: the gateway payment id or UPI reference of the debit.");
     const key = releaseKey || releaseKeys.get(order.payment_token), auth = keyFor(order.payment_token);
     if (!key) throw new TypeError("confirm needs the release_key that redeem() returned for this token.");
@@ -171,12 +190,13 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
   }
 
   // Connect/Express middleware: reads the headers, checks the order and sets req.wavly. In "require" mode an agent order
-  // that is not accepted gets 403 with the reasons. amount(req) returns the order total in paise, when you know it here.
-  function middleware({ amount } = {}) {
+  // that is not accepted gets 403 with the reasons. amount(req) returns the order total in its smallest unit, when you know it here;
+  // currency(req) its currency, for a store that charges in more than one.
+  function middleware({ amount, currency } = {}) {
     return async (req, res, next) => {
       try {
         const order = read(req.headers);
-        const answer = await check(order, { amount_paise: amount ? await amount(req) : undefined });
+        const answer = await check(order, { amount_paise: amount ? await amount(req) : undefined, currency: currency ? await currency(req) : undefined });
         req.wavly = { order, ...answer, redeem: opts => redeem(order, opts) };
         if (refuse(answer)) {
           res.statusCode = 403; res.setHeader("content-type", "application/json");
@@ -188,10 +208,10 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
   }
 
   // What to publish at /.well-known/wavly-merchant.json, so agents know to send the headers
-  const discovery = () => ({ accepts: ["wavly-payment-token"], headers: { agent: "Wavly-Agent", payment_token: "Wavly-Payment-Token" }, payees: [...payees], requires_verified_agent: mode === "require", verifier: base });
+  const discovery = () => ({ accepts: ["wavly-payment-token"], headers: { agent: "Wavly-Agent", payment_token: "Wavly-Payment-Token" }, payees: [...payees], currency: storeCurrency, requires_verified_agent: mode === "require", verifier: base });
 
   // Whether confirm() can run for this order: the store's own key is set, and in the same mode as the token
   const canConfirm = order => !!order?.payment_token && !!keyFor(order.payment_token);
 
-  return { read, check, refuse, redeem, confirm, canConfirm, release, fulfil, evidence, middleware, discovery, mode };
+  return { read, check, refuse, redeem, confirm, canConfirm, release, fulfil, evidence, middleware, discovery, mode, currency: storeCurrency };
 }

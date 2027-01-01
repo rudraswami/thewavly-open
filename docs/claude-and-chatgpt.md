@@ -49,7 +49,7 @@ If you accept a difference, say so. Your assistant makes a new approval with you
 
 The assistant sends the limits and the order details to `https://thewavly.com` over HTTPS. TheWavly uses them to answer and does not store them. Your limits travel inside the approval code, which stays in your conversation and works for 30 days.
 
-To limit abuse, a hash of the network address a check came from is counted and kept for up to a day. The web host logs that a request was made, not what was in it. TheWavly does not sell this data, show advertising or train AI models on it. See the [privacy notice](https://thewavly.com/privacy) and [terms](https://thewavly.com/terms).
+Network-address counters limit repeated requests. Persistent counter keys are hashed. The hosting provider keeps request logs. TheWavly does not sell this data, show advertising or train AI models on it. See the [privacy notice](https://thewavly.com/privacy) and [terms](https://thewavly.com/terms).
 
 If something that looks like a card number is sent by mistake, the check is refused and the number is not repeated.
 

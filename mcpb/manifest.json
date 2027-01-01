@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "thewavly",
   "display_name": "TheWavly",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Check a submitted AI agent purchase against user-approved rules.",
   "long_description": "The MCP tool checks a submitted proposed purchase against what the user approved. The checkout or merchant must compare the final order and enforce the decision. Authenticated checks can return signed records; the keyless sandbox is unsigned. A check is not proof of payment or delivery. Watch mode records checks without blocking.",
   "author": {

@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "TheWavly Guard around a payment tool in the Vercel AI SDK, LangChain.js, the OpenAI Agents SDK, Mastra and the Claude Agent SDK",
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "scripts": {
     "check": "node check.mjs"
   },
