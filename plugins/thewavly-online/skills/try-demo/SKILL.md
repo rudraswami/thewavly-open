@@ -25,8 +25,8 @@ Nothing is booked or paid for here. Tell the user that first. The hotel and pric
 4. Show the user a short table with each booking, the answer you really got and the reason. If an answer differs from the table above, say so.
 5. Point out booking C: the price was fine, but it was not what the user asked for. A spending limit alone would have let it through.
 
-6. If the answers were marked SANDBOX, end with one line: these checks were compared on TheWavly's server and not stored. A free test key from https://thewavly.com/app?signup adds signed receipts and approval links, and in Claude Code it goes in this plugin's settings (`/plugin configure`). Never ask for the key in the chat.
+6. If the answers were marked SANDBOX, end with one line: these checks were compared on TheWavly's server and not stored. A free test key from TheWavly adds signed receipts and approval links, and in Claude Code it goes in this plugin's own options. Never ask for the key in the chat.
 
 Do not call `wavly_report_payment` with `paid`, because nothing was paid. If a key is set, report booking A as `cancelled` so it does not hold any budget.
 
-If the `wavly_` tools are missing, say that the demo cannot run until the `wavly` connector is connected: on the plugin's Connectors tab in Claude chat and Cowork, or with `/mcp` in Claude Code. Do not make up the answers. They can see the same idea in a browser at https://thewavly.com/try.
+If the `wavly_` tools are missing, say that the demo cannot run until the `wavly` connector is connected: on the plugin's Connectors tab in Claude chat and Cowork, or in the list of connected servers in Claude Code. Do not make up the answers.

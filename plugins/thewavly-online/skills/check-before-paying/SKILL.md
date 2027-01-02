@@ -38,7 +38,7 @@ Call `wavly_check_purchase` at the last moment, once fees, taxes and delivery ar
 | Ask first | Do not pay. Tell the user what is different. If there is an approval link, give it to them. Then look up their answer with `wavly_get_check`. |
 | Stop | Do not pay. Tell the user what did not match. |
 
-Only the user may open an approval link. Never open, fetch or answer it yourself.
+Only the user may open an approval link. Never open, load or answer it yourself.
 
 Do not change the item name, amount or terms to get a different answer. If a check fails or TheWavly cannot be reached, that is not a proceed: tell the user and let them decide.
 
@@ -50,7 +50,7 @@ If the purchase was cleared to pay, call `wavly_report_payment` with `paid`, `fa
 
 ## If the tools are missing
 
-The checks run on TheWavly's server, through the connector named `wavly` that comes with this plugin. If you cannot see the `wavly_` tools, say that the purchase was not checked, and that the user can connect it: on the plugin's Connectors tab in Claude chat and Cowork, or with `/mcp` in Claude Code. Never say a check passed when none ran.
+The checks run on TheWavly's server, through the connector named `wavly` that comes with this plugin. If you cannot see the `wavly_` tools, say that the purchase was not checked, and that the user can connect it: on the plugin's Connectors tab in Claude chat and Cowork, or in the list of connected servers in Claude Code. Never say a check passed when none ran.
 
 ## Practice answers
 
