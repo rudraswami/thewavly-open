@@ -71,9 +71,22 @@ def _normalise(p: Any) -> Optional[JSON]:
         except (TypeError, ValueError):
             return None
     amount = spec.get("amount_paise")
-    if not isinstance(spec.get("item"), str) or not spec["item"] or isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
+        return None
+    if spec.get("items") is None:
+        return spec if isinstance(spec.get("item"), str) and spec["item"] else None
+    # A cart: every line must be readable, or the whole order is not. A line is never skipped.
+    lines = spec["items"]
+    if not isinstance(lines, (list, tuple)) or not lines or not all(_line(x) for x in lines):
         return None
     return spec
+
+
+def _line(x: Any) -> bool:
+    if not isinstance(x, dict) or not isinstance(x.get("item"), str) or not x["item"]:
+        return False
+    n = x.get("quantity", 1)
+    return type(n) is int and n >= 1
 
 
 def _snapshot(raw: Any) -> Optional[str]:
@@ -255,8 +268,9 @@ def guard(wavly: Any, *, mandate: str, purchase: Callable[..., Any], reference: 
           agent: Optional[str] = None, name: Optional[str] = None, mode: Optional[str] = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """A decorator that holds a payment or order function until TheWavly answers. Works on sync and async functions.
 
-    ``purchase(*args, **kwargs)`` receives the function's own arguments and returns the purchase to check: ``item`` and
-    ``amount_paise`` (or ``amount_rupees``) and every relevant field, including ``merchant``, ``payee`` and ``terms``.
+    ``purchase(*args, **kwargs)`` receives the function's own arguments and returns the purchase to check: ``item`` (or
+    ``items`` for a cart: a list of ``{"item", "item_id", "quantity"}``), ``amount_paise`` in the currency's smallest unit,
+    ``currency``, and every relevant field, including ``merchant``, ``payee`` and ``terms``.
     Make this a repeatable, read-only lookup. In enforce mode Guard reads it again after proceed or approval
     and requires the same normalized JSON and an unexpired hold. The merchant must still verify the approved
     details atomically at checkout. Watch mode reads once.

@@ -14,7 +14,7 @@ import { createSandbox, SandboxError } from "./sandbox.mjs";
 
 // Amounts are given in the currency's main unit (rupees, dollars) and sent in its smallest unit (paise, cents)
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD", "SGD", "AED"];
-export const SERVER_VERSION = "0.5.0";
+export const SERVER_VERSION = "0.6.0";
 // MCP protocol versions this server speaks. It uses only tools, which are the same in each.
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const rupees = (p, cur = "INR") => !cur || cur === "INR" ? "₹" + (p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })
@@ -36,30 +36,55 @@ const amountOf = (a, name, field) => {
 // A mistake in a tool's arguments: it goes back to the agent as a sentence it can act on
 export class ArgumentError extends Error { constructor(message) { super(message); this.name = "ArgumentError"; } }
 
+// The user's words name a currency and the agent left it out. Recording "$200" as ₹200 would be a mandate nobody gave, so
+// the agent is asked to say it. Only an amount with a currency beside it counts, and rupee words leave the default alone.
+const CODES = CURRENCIES.slice(1).join("|");
+const SPOKEN = [[/\$\s?\d|\d\s?\$|\d\s?(?:US\s)?dollars?\b/i, "dollars", "USD, AUD, CAD or SGD"], [/€\s?\d|\d\s?€|\d\s?euros?\b/i, "euros", "EUR"], [/£\s?\d/, "pounds", "GBP"], [/\d\s?dirhams?\b/i, "dirhams", "AED"]];
+function askForCurrency(a) {
+  if (a.currency || a.max_amount_rupees !== undefined || a.budget_rupees !== undefined || /₹|\brs\b|\binr\b|\brupees?\b/i.test(a.instruction)) return;
+  const code = new RegExp("\\b(" + CODES + ")\\s?\\d|\\d\\s?(" + CODES + ")\\b").exec(a.instruction), word = SPOKEN.find(([re]) => re.test(a.instruction));
+  if (!code && !word) return;
+  const [said, choices] = code ? [code[1] || code[2], code[1] || code[2]] : [word[1], word[2]];
+  throw new ArgumentError("currency is needed: the user's words give the amount in " + said + ", and the default is INR. Send currency as " + choices + ", then create the mandate again. Nothing was recorded.");
+}
+
+// "$300 a week" recorded as one total, or as a limit on each purchase, is a mandate nobody gave, so the agent is asked to say
+// which it is. "none" is the answer when the words mean something else, such as a phone plan at $30 a month.
+const EACH = /\d[\d,.]*\s?(?:[a-z]{3}|rupees?|dollars?|euros?|pounds?|dirhams?|€|£|\$|₹)?\s?(?:\/|an?\s|per\s|each\s|every\s)\s?(day|week|month)\b|\b(daily|weekly|monthly)\s(?:budget|limit|cap|total|allowance|maximum)\b/i;
+function askForPeriod(a) {
+  const said = a.budget_period === undefined && EACH.exec(a.instruction);
+  if (!said) return;
+  const unit = said[1]?.toLowerCase() || { daily: "day", weekly: "week", monthly: "month" }[said[2].toLowerCase()];
+  throw new ArgumentError("budget_period is needed: the user's words mention an amount for each " + unit + ". If that is the most to spend each " + unit + ", send it as budget with budget_period \"" + unit + "\". If not, send budget_period \"none\". Then create the mandate again. Nothing was recorded.");
+}
+
 const text = (description, extra = {}) => ({ type: "string", minLength: 1, ...(description ? { description } : {}), ...extra });
 const TERM = "^[a-z][a-z0-9_]{0,63}$";
 
 export const TOOLS = [
   { name: "wavly_create_mandate", title: "Record what the user approved",
-    description: "Record what the user approved before shopping for them: which items, the most per purchase, an optional total budget, and anything else they asked for, such as the stores, the UPI payees or terms like a refundable booking. Returns a mandate id to use with wavly_check_purchase.",
+    description: "Record what the user approved before shopping for them: which items, the most per purchase, an optional budget, in total or for each day, week or month, and anything else they asked for, such as the stores, the payees or terms like a refundable booking. Returns a mandate id to use with wavly_check_purchase.",
     annotations: { title: "Record what the user approved", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: { type: "object", additionalProperties: false, required: ["instruction", "approved_by", "items"], properties: {
       instruction: text("The user's words, verbatim"), approved_by: text("Your reference for the user (not their phone number or name)"),
       items: { type: "array", minItems: 1, items: text(), description: "Items the user allowed" },
-      currency: { type: "string", enum: CURRENCIES, description: "The currency the user's limits are in. The default is INR. A purchase in another currency is stopped: TheWavly never converts." },
-      max_amount: { type: "number", exclusiveMinimum: 0, description: "The most per purchase, in the mandate's currency, such as 2500 for ₹2,500 or 40 for $40. Required." }, budget: { type: "number", exclusiveMinimum: 0, description: "An optional total across purchases, in the mandate's currency" },
+      currency: { type: "string", enum: CURRENCIES, description: "The currency the user's limits are in. Always send it: the default is INR. A purchase in another currency is stopped: TheWavly never converts." },
+      max_amount: { type: "number", exclusiveMinimum: 0, description: "The most per purchase, in the mandate's currency, such as 2500 for ₹2,500 or 40 for $40. Required." }, budget: { type: "number", exclusiveMinimum: 0, description: "The most across purchases, in the mandate's currency: one total, or the amount for each budget_period" },
+      budget_period: { type: "string", enum: ["none", "day", "week", "month"], description: "When the budget starts again: every day, every week from Monday, or every month from the 1st. none, or left out: budget is one total. \"$300 a week\" is budget 300 with budget_period week." },
+      time_zone: text("The user's time zone, such as America/New_York, for when the budget starts again. Send it with budget_period. Without it: India time for INR, otherwise UTC"),
       max_amount_rupees: { type: "number", exclusiveMinimum: 0, description: "Older name for max_amount, for INR" }, budget_rupees: { type: "number", exclusiveMinimum: 0, description: "Older name for budget, for INR" },
-      payees: { type: "array", minItems: 1, items: text(), description: "Payees allowed. For INR these are UPI addresses such as shop@okhdfc; in other currencies, the payee ids your payment provider uses" }, deliver_to: text("Where the user asked for delivery, if they said"),
+      payees: { type: "array", minItems: 1, items: text(), description: "Payees allowed: a UPI address such as shop@okhdfc, or for cards and other payments the seller id your payment provider uses" }, deliver_to: text("Where the user asked for delivery, if they said"),
       merchants: { type: "array", minItems: 1, items: text(), description: "Stores the user allowed, if they named any" },
-      max_quantity: { type: "integer", minimum: 1, description: "The most units of an item in one purchase" }, max_purchases: { type: "integer", minimum: 1, description: "The most purchases under this approval" },
+      max_quantity: { type: "integer", minimum: 1, description: "The most units in one purchase, with a cart's lines added together" }, max_purchases: { type: "integer", minimum: 1, description: "The most purchases under this approval" },
       conditions: { type: "array", minItems: 1, description: "Terms the user asked for, each with exactly one of equals, at_least, at_most or one_of. Examples: {\"term\": \"refundable\", \"equals\": true, \"label\": \"a refundable room\"}, {\"term\": \"storage_gb\", \"at_least\": 128}. If the seller does not show a term, TheWavly asks the user.",
         items: { type: "object", additionalProperties: false, required: ["term"], properties: { term: { type: "string", pattern: TERM, description: "lower_case_with_underscores" }, equals: { description: "Text, a number, true or false" }, at_least: { type: "number" }, at_most: { type: "number" },
           one_of: { type: "array", minItems: 1 }, label: { type: "string", description: "How to say it to the user" } } } } } } },
   { name: "wavly_check_purchase", title: "Check a purchase before paying",
     description: "Call this immediately before paying. It compares the purchase with what the user approved. Pay only if the decision is proceed. If it is ask, give the user the approval link and wait for their answer with wavly_get_check. If it is stop, do not pay and tell the user why.",
     annotations: { title: "Check a purchase before paying", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: { type: "object", additionalProperties: false, required: ["mandate_id", "item"], properties: {
-      mandate_id: text("The id wavly_create_mandate returned"), item: text("What is being bought, as the user named it in the mandate"), amount: { type: "number", exclusiveMinimum: 0, description: "The price about to be paid, in the main unit of its currency, such as 24.99. Required." },
+    inputSchema: { type: "object", additionalProperties: false, required: ["mandate_id"], properties: {
+      mandate_id: text("The id wavly_create_mandate returned"), item: text("What is being bought, as the user named it in the mandate. For one item; send items for a cart"),
+      items: { type: "array", minItems: 1, maxItems: 50, description: "For a cart: every line in it, in place of item and quantity. Leave nothing out. amount is then the total for the whole cart. One line the user did not approve stops the cart.", items: { type: "object", additionalProperties: false, required: ["item"], properties: { item: text("This line's item, as the user named it in the mandate"), item_id: text("The store's catalogue id for it"), quantity: { type: "integer", minimum: 1, description: "Units of it. The default is 1." } } } }, amount: { type: "number", exclusiveMinimum: 0, description: "The price about to be paid, in the main unit of its currency, such as 24.99. Required." },
       currency: { type: "string", enum: CURRENCIES, description: "The currency of the price. The default is the mandate's currency" }, amount_rupees: { type: "number", exclusiveMinimum: 0, description: "Older name for amount, for INR" }, quantity: { type: "integer", minimum: 1, description: "Units being bought. The default is 1." }, payee: text("Who is being paid: a UPI address for INR, or the payee id your payment provider uses"),
       merchant: text("The store being paid"), deliver_to: text("Where the order is going"), order_reference: text("Your order id; makes a repeated call safe"),
       terms: { type: "object", description: "The terms you were shown, such as {\"refundable\": true, \"free_cancellation_hours\": 48}. Send exactly what the seller showed." } } } },
@@ -99,8 +124,10 @@ function explainWatch(c) {
 
 function explainReport(r, days) {
   const w = r.totals?.watch || {};
+  // Each currency on its own. An older TheWavly deployment sends one total, in the report's currency
+  const flagged = Array.isArray(w.flagged_amounts) ? w.flagged_amounts.filter(x => x.amount_paise) : w.flagged_amount_paise ? [{ amount_paise: w.flagged_amount_paise, currency: r.currency }] : [];
   const head = "Watch-only checks in the last " + days + " day" + (days === 1 ? "" : "s") + ": " + (w.checks ?? 0) + " checked, " + (w.would_ask ?? 0) + " TheWavly would have asked the user about, " + (w.would_stop ?? 0) + " it would have stopped" +
-    (w.flagged_amount_paise ? ", " + rupees(w.flagged_amount_paise) + " in flagged purchases" : "") + ".";
+    (flagged.length ? ", " + flagged.map(x => rupees(x.amount_paise, x.currency)).join(" and ") + " in flagged purchases" : "") + ".";
   return head + "\n\n" + JSON.stringify(r, null, 2);
 }
 
@@ -177,16 +204,19 @@ export function validateArguments(schema, value, path = "") {
 export function createHandlers(client) {
   const call = {
     async wavly_create_mandate(a) {
+      askForCurrency(a); askForPeriod(a);
+      const period = a.budget_period && a.budget_period !== "none" ? { budget_period: a.budget_period, ...(a.time_zone ? { time_zone: a.time_zone } : {}) } : {};
+      if (period.budget_period && !amountOf(a, "budget", "budget")) throw new ArgumentError("budget is needed with budget_period: the most to spend each " + a.budget_period + ", in the mandate's currency. Nothing was recorded.");
       const m = await client.mandates.create({ instruction: a.instruction, approved_by: a.approved_by, rules: { items: a.items, ...(a.currency ? { currency: a.currency } : {}),
         max_amount_paise: amountOf(a, "max_amount", "max_amount") ?? (() => { throw new ArgumentError("max_amount is required: the most per purchase, in the mandate's currency"); })(),
-        ...(amountOf(a, "budget", "budget") ? { budget_paise: amountOf(a, "budget", "budget") } : {}), ...(a.payees?.length ? { payees: a.payees } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}),
+        ...(amountOf(a, "budget", "budget") ? { budget_paise: amountOf(a, "budget", "budget") } : {}), ...period, ...(a.payees?.length ? { payees: a.payees } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}),
         ...(a.merchants?.length ? { merchants: a.merchants } : {}), ...(a.max_quantity ? { max_quantity: a.max_quantity } : {}), ...(a.max_purchases ? { max_purchases: a.max_purchases } : {}),
         ...(a.conditions?.length ? { conditions: a.conditions } : {}) } });
       return "Mandate recorded. Use mandate_id " + m.id + " when checking purchases." + (m.sandbox ? "\n\n" + SANDBOX_NOTE : "") + "\n\n" + JSON.stringify({ mandate_id: m.id, version: m.version, expires_at: new Date(m.expires_at * 1000).toISOString(), rules: m.rules, ...(m.sandbox ? { sandbox: true } : {}) }, null, 2);
     },
     async wavly_check_purchase(a) {
       const watch = client.mode === "watch";
-      const c = await client.checks.create({ mandate: a.mandate_id, purchase: { item: a.item, amount_paise: amountOf(a, "amount", "amount") ?? (() => { throw new ArgumentError("amount is required: the price about to be paid"); })(), ...(a.currency ? { currency: a.currency } : {}), ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
+      const c = await client.checks.create({ mandate: a.mandate_id, purchase: { ...(a.items ? { items: a.items } : {}), ...(a.item || !a.items ? { item: a.item } : {}), amount_paise: amountOf(a, "amount", "amount") ?? (() => { throw new ArgumentError("amount is required: the price about to be paid"); })(), ...(a.currency ? { currency: a.currency } : {}), ...(a.quantity ? { quantity: a.quantity } : {}), ...(a.payee ? { payee: a.payee } : {}), ...(a.merchant ? { merchant: a.merchant } : {}), ...(a.deliver_to ? { deliver_to: a.deliver_to } : {}), ...(a.order_reference ? { reference: a.order_reference } : {}), ...(a.terms ? { terms: a.terms } : {}) } },
         a.order_reference ? { idempotencyKey: "mcp:" + (watch ? "watch:" : "") + a.mandate_id + ":" + a.order_reference } : {});
       return c.sandbox ? explainSandbox(c) : watch ? explainWatch(c) : explain(c, client.agent?.id);
     },

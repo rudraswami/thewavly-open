@@ -26,11 +26,11 @@ import wavly "github.com/rudraswami/thewavly-open/sdk/go"
 
 client, err := wavly.New(os.Getenv("WAVLY_API_KEY"))
 m, err := client.Mandates.Create(ctx, wavly.Object{
-	"instruction": "Buy Amma a saree for up to ₹2,500", "approved_by": "user_7f3",
-	"rules": wavly.Object{"items": []string{"Saree"}, "max_amount_paise": 250000, "payees": []string{"sarees@okhdfc"}},
+	"instruction": "Buy a desk chair from Oak and Pine for up to $200", "approved_by": "user_7f3",
+	"rules": wavly.Object{"items": []string{"Desk chair"}, "merchants": []string{"Oak and Pine"}, "currency": "USD", "max_amount_paise": 20000},
 })
 c, err := client.Checks.Create(ctx, wavly.Object{"mandate": m["id"],
-	"purchase": wavly.Object{"item": "Saree", "amount_paise": 249900, "payee": "sarees@okhdfc"}})
+	"purchase": wavly.Object{"item": "Desk chair", "merchant": "Oak and Pine", "currency": "USD", "amount_paise": 18900}})
 switch c["decision"] {
 case "proceed": // pay, then report the outcome
 	client.Checks.ReportOutcome(ctx, c["id"].(string), wavly.Object{"status": "paid", "payment_reference": ref})
@@ -39,6 +39,8 @@ default: // stop: do not pay
 }
 ```
 
+- **Amounts:** in the currency's smallest unit: `amount_paise` is cents for USD and EUR, and paise for INR. Always send `currency`; without it, amounts are in rupees. For UPI, name the seller's UPI address in `payees` and `payee`.
+- **Carts:** send every line in `items`, in place of `item`. One line the user did not approve stops the whole cart.
 - **Retries:** writes carry an `Idempotency-Key`. Network errors, 429, 5xx and "busy" answers are retried, honouring `Retry-After`.
 - **Errors:** failures return `*wavly.Error`, with `Status`, `Code`, `Message`, `Field` and `RequestID`.
 - **Webhooks:** `wavly.VerifyWebhook(body, r.Header.Get("Wavly-Signature"), secret, 0)` checks the signature and the time window, then returns the event.
@@ -54,7 +56,12 @@ headers, err := wavly.CheckoutHeaders(c, "acme-travelbot")   // Wavly-Agent and 
 
 Register the agent and its key with `client.Registry`. Use `wavly.PublicJWK(privateKey)` for the key and `wavly.KeyID` for its id.
 
-For merchants, no key needed: call `wavly.VerifyOrder(ctx, "", agent, token)` before charging, then `wavly.RedeemPaymentToken(...)` once.
+For merchants, no key needed: call `wavly.VerifyOrder(ctx, "", agent, token)` before charging, then redeem the token once. Give the approval back if the charge then fails:
+
+```go
+paid, err := wavly.Redeem(ctx, "", token, wavly.Redemption{AmountPaise: 18900, Currency: "USD", PaymentReference: orderID})   // just before charging
+_, err = wavly.ReleasePaymentToken(ctx, "", token, paid["release_key"].(string), "card declined")                          // only if the charge failed for good
+```
 
 ## Check a UPI payment request before anyone pays it
 

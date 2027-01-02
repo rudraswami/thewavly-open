@@ -60,6 +60,31 @@ class Offline(unittest.TestCase):
         self.assertEqual(orders, [])
 
 
+    def test_a_cart_is_sent_whole_and_an_unreadable_line_blocks_it(self):
+        sent, orders = [], []
+
+        class Yes:
+            class checks:
+                @staticmethod
+                def create(body):
+                    sent.append(body["purchase"])
+                    return {"id": "chk_1", "decision": "proceed", "status": "held", "hold_expires_at": time.time() + 600}
+
+                @staticmethod
+                def report_outcome(*a, **k):
+                    return None
+
+        def order(purchase):
+            return guard(Yes(), mandate="mdt_x", purchase=lambda: purchase)(lambda: orders.append(1) or "ordered")()
+        milk = {"item": "Milk", "item_id": "sku_1", "quantity": 2}
+        cart = {"items": [milk, {"item": "Bread"}], "amount_paise": 900, "currency": "USD"}
+        self.assertEqual(order(cart), "ordered")
+        self.assertEqual(sent, [cart])
+        for lines in ([], "Milk", [milk, "Bread"], [milk, {"item": ""}], [milk, {"item_id": "sku_2"}], [milk, {"item": "Bread", "quantity": 0}],
+                      [milk, {"item": "Bread", "quantity": True}], [milk, {"item": "Bread", "quantity": "2"}]):
+            self.assertEqual(order({**cart, "items": lines})["decision"], "error", lines)
+        self.assertEqual((len(sent), len(orders)), (1, 1))
+
     def test_watch_mode_fails_open(self):
         class Down:
             mode = "watch"

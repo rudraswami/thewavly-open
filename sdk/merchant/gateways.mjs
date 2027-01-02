@@ -2,7 +2,7 @@ import { CURRENCIES } from "./merchant.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const equal = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
-export class GatewayError extends Error { constructor(gateway, status, body) { super(gateway + " answered " + status + (body?.error?.description || body?.message ? ": " + (body.error?.description || body.message) : "")); this.gateway = gateway; this.status = status; this.body = body; } }
+export class GatewayError extends Error { constructor(gateway, status, body) { super(gateway + " answered " + status + (body?.error?.description || body?.error?.message || body?.message ? ": " + (body.error?.description || body.error?.message || body.message) : "")); this.gateway = gateway; this.status = status; this.body = body; } }
 
 function matchesProof(order, attempt, amount, currency, check) {
   return !!order && amount === attempt.amount_paise && currency === (attempt.currency || "INR") && check === attempt.wavly.check;
@@ -156,6 +156,128 @@ export function cashfreeGateway({ clientId, clientSecret, environment = "product
     failedOrderId(event) { return /^PAYMENT_FAILED/.test(event?.type || "") ? event.data?.order?.order_id || null : null; },
     reference(order) { return order.order_id; },
   };
+}
+
+// Stripe: cards and the other ways to pay your Stripe account takes. POST /v1/payment_intents with the secret key; webhooks
+// carry Stripe-Signature, a timestamp and the hex HMAC-SHA256 of timestamp + "." + raw body.
+//
+// An agent that brings a Stripe shared payment token (spt_…) is charged at once: pass it as customer.shared_payment_token.
+// Stripe's token limits how much may be taken; TheWavly's says for which purchase. Without one, the PaymentIntent waits for
+// the buyer to pay it on your page with its client_secret. Shared payment tokens are a Stripe preview, so the version they
+// need is sent only with them: set agentApiVersion when Stripe moves it.
+export function stripeGateway({ secretKey, webhookSecret, currencies = ["USD"], apiVersion = null, agentApiVersion = "2026-09-30.preview", toleranceSeconds = 300, now = () => Math.floor(Date.now() / 1000),
+  baseUrl = "https://api.stripe.com", filesUrl = "https://files.stripe.com", fetch: f = globalThis.fetch } = {}) {
+  if (!/^(sk|rk)_/.test(String(secretKey || ""))) throw new TypeError("stripeGateway needs secretKey, a Stripe secret or restricted key (sk_… or rk_…)");
+  const auth = { authorization: "Bearer " + secretKey, ...(apiVersion ? { "stripe-version": apiVersion } : {}) };
+  const call = async (method, path, params, extra = {}) => {
+    const res = await f(baseUrl + path, { method, headers: { ...auth, ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}), ...extra }, ...(params ? { body: new URLSearchParams(params).toString() } : {}) });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body) throw new GatewayError("Stripe", res.status, body);
+    return body;
+  };
+  const sharedToken = customer => customer?.shared_payment_token;
+  return {
+    name: "stripe", currencies: accepts(currencies),
+    validate({ customer }) {
+      if (sharedToken(customer) !== undefined && !/^spt_[A-Za-z0-9_]{3,200}$/.test(String(sharedToken(customer)))) throw new TypeError("customer.shared_payment_token must be a Stripe shared payment token, spt_…");
+    },
+    async createOrder({ amount_paise, currency = "USD", order_id, notes = {}, customer }) {
+      const spt = sharedToken(customer), params = { amount: String(amount_paise), currency: currency.toLowerCase() };
+      for (const [k, v] of Object.entries({ ...notes, order_id })) params["metadata[" + k + "]"] = String(v ?? "").slice(0, 500);
+      if (customer?.customer_id) params.customer = String(customer.customer_id);
+      if (spt) { params["payment_method_data[shared_payment_granted_token]"] = spt; params.confirm = "true"; }
+      else params["automatic_payment_methods[enabled]"] = "true";
+      // One approved purchase is one PaymentIntent, however often the request is sent
+      const once = notes.wavly_check ? { "idempotency-key": "wavly-" + createHash("sha256").update(JSON.stringify([notes.wavly_check, String(order_id), amount_paise, currency, spt || null])).digest("hex") } : {};
+      return call("POST", "/v1/payment_intents", params, { ...once, ...(spt ? { "stripe-version": agentApiVersion } : {}) });
+    },
+    matchesOrder(row, attempt) {
+      return row?.object === "payment_intent" && !!row.id && row.metadata?.order_id === attempt.order_id.slice(0, 500)
+        && (!attempt.gateway_reference || row.id === attempt.gateway_reference)
+        && matchesProof(row, attempt, row.amount, String(row.currency || "").toUpperCase(), row.metadata?.wavly_check);
+    },
+    async findOrder(attempt) {
+      if (attempt.gateway_reference) {
+        let row;
+        try { row = await call("GET", "/v1/payment_intents/" + encodeURIComponent(attempt.gateway_reference)); }
+        catch (e) { if (e instanceof GatewayError && e.status === 404) return null; throw e; }
+        return this.matchesOrder(row, attempt) ? row : null;
+      }
+      // Stripe's search can miss a payment made moments ago and its newest-first list holds only recent ones, so both are
+      // asked. An answer that is not a list is an error, never "no such payment".
+      const rows = new Map();
+      for (const path of ["/v1/payment_intents?limit=100", "/v1/payment_intents/search?" + new URLSearchParams({ limit: "100", query: "metadata['wavly_check']:'" + String(attempt.wavly.check).replace(/[^\w-]/g, "") + "'" })]) {
+        const page = await call("GET", path);
+        if (!Array.isArray(page.data)) throw new GatewayError("Stripe", 200, null);
+        for (const row of page.data) if (this.matchesOrder(row, attempt)) rows.set(row.id, row);
+        if (rows.size) break;
+      }
+      if (rows.size > 1) throw new GatewayError("Stripe", "ambiguous: " + rows.size + " payments match this checkout", null);
+      return rows.values().next().value || null;
+    },
+    isPaid(order) { return order?.status === "succeeded"; },
+    async disposition(order) {
+      if (this.isPaid(order)) return "paid";
+      // Authorised on the card and waiting to be captured, or part of it already received
+      if (order?.status === "requires_capture" || Number(order?.amount_received) > 0) return "payment_seen";
+      // A cancelled PaymentIntent can never be paid: give its id as the closure reference
+      if (order?.status === "canceled") return "closure_review";
+      return ["requires_payment_method", "requires_confirmation", "requires_action"].includes(order?.status) ? "created" : "pending";
+    },
+    // End an unpaid payment for good, for example after a declined card. Then confirmUnpaidCheckout gives the approval back
+    async cancelOrder(reference) {
+      if (!/^pi_[A-Za-z0-9_]{1,200}$/.test(String(reference || ""))) throw new TypeError("reference must be a Stripe PaymentIntent id, pi_…");
+      return call("POST", "/v1/payment_intents/" + encodeURIComponent(reference) + "/cancel", {});
+    },
+    // signature is the whole Stripe-Signature header. An old or future timestamp is refused, so a copied event cannot be replayed.
+    verifyWebhook(rawBody, signature) {
+      if (!webhookSecret) throw new TypeError("stripeGateway needs webhookSecret to verify webhooks");
+      const parts = String(signature || "").split(",").map(p => { const i = p.indexOf("="); return [p.slice(0, i).trim(), p.slice(i + 1).trim()]; }), times = parts.filter(([k]) => k === "t").map(([, v]) => v);
+      if (times.length !== 1 || !/^\d{1,12}$/.test(times[0]) || Math.abs(now() - Number(times[0])) > toleranceSeconds) return false;
+      const want = createHmac("sha256", webhookSecret).update(times[0] + ".").update(rawBody).digest("hex");
+      return parts.some(([k, v]) => k === "v1" && equal(want, v));
+    },
+    failedOrderId(event) { return event?.type === "payment_intent.payment_failed" ? event.data?.object?.id || null : null; },
+    reference(order) { return order.id; },
+    // Answer a chargeback with TheWavly's payment evidence. Uploads the PDF (and your own documents, under Stripe's file
+    // fields such as shipping_documentation) with purpose dispute_evidence, then saves it on the dispute. Nothing goes to
+    // the bank unless action is "submit", so a person can read it in the Stripe Dashboard first.
+    async contestDispute({ disputeId, evidencePdf, summary, action = "draft", documents = [] }) {
+      if (!/^(dp|du)_[A-Za-z0-9_]{3,200}$/.test(String(disputeId || ""))) throw new TypeError("disputeId must be a Stripe dispute id, dp_… or du_…");
+      if (!["draft", "submit"].includes(action)) throw new TypeError('action must be "draft" or "submit"');
+      if (!(evidencePdf instanceof Uint8Array) || evidencePdf.length < 5 || Buffer.from(evidencePdf.subarray(0, 5)).toString("latin1") !== "%PDF-")
+        throw new TypeError("evidencePdf must be the PDF from wavly.evidence(order, { format: \"pdf\" })");
+      const kinds = new Set();
+      for (const d of documents) {
+        if (!STRIPE_FILES.includes(d?.kind) || kinds.has(d.kind)) throw new TypeError("each document needs its own kind: " + STRIPE_FILES.join(", "));
+        kinds.add(d.kind);
+      }
+      const upload = async ({ name, bytes, type = "application/pdf" }) => {
+        const form = new FormData();
+        form.append("purpose", "dispute_evidence");
+        form.append("file", new Blob([bytes], { type }), name);
+        const res = await f(filesUrl + "/v1/files", { method: "POST", headers: auth, body: form });
+        const body = await res.json().catch(() => null);
+        if (!res.ok || !body?.id) throw new GatewayError("Stripe", res.status, body);
+        return body.id;
+      };
+      const params = { "evidence[uncategorized_file]": await upload({ name: "thewavly-payment-evidence.pdf", bytes: evidencePdf }),
+        "evidence[uncategorized_text]": String(summary || "The customer's AI agent bought this with the customer's prior authorisation. The attached TheWavly evidence shows the purchase was checked against the customer's own rules before payment, with its signed receipt.").slice(0, 20000),
+        submit: String(action === "submit") };
+      for (const d of documents) params["evidence[" + d.kind + "]"] = await upload(d);
+      return call("POST", "/v1/disputes/" + encodeURIComponent(disputeId), params);
+    },
+  };
+}
+const STRIPE_FILES = ["shipping_documentation", "service_documentation", "customer_communication", "customer_signature", "receipt", "refund_policy", "cancellation_policy", "duplicate_charge_documentation"];
+
+// A verified payment_intent.succeeded event, as the body for POST /v1/payments in your TheWavly account (a Payments key).
+// Null for any other event. The reference is your order number, the one the approval was redeemed with, so the two meet.
+export function paymentFromStripe(event) {
+  const p = event?.type === "payment_intent.succeeded" ? event.data?.object : null, currency = String(p?.currency || "").toUpperCase();
+  if (!p?.id || !Number.isSafeInteger(p.amount_received) || p.amount_received <= 0 || !CURRENCIES.includes(currency)) return null;
+  return { payment_reference: String(p.metadata?.order_id || p.id).slice(0, 120), amount_paise: p.amount_received, currency, source: "stripe",
+    ...(Number.isSafeInteger(event.created) ? { paid_at: event.created } : {}), ...(/^chk_[\w-]{6,40}$/.test(p.metadata?.wavly_check || "") ? { check: p.metadata.wavly_check } : {}) };
 }
 
 // Low-level release for a definitively unpaid, closed order. A failed payment attempt is insufficient.

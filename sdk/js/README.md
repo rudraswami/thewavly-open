@@ -15,26 +15,30 @@ const wavly = new Wavly(process.env.WAVLY_API_KEY);
 
 // When the user approves
 const mandate = await wavly.mandates.create({
-  instruction: "Buy Amma a saree for up to ₹2,500, at most ₹10,000 this month",
+  instruction: "Buy a desk chair from Oak and Pine for up to $200",
   approved_by: "user_7f3",
-  rules: { items: ["Saree"], max_amount_paise: 250000, budget_paise: 1000000, payees: ["sarees@okhdfc"] },
+  rules: { items: ["Desk chair"], merchants: ["Oak and Pine"], currency: "USD", max_amount_paise: 20000 },
 });
 
 // Just before paying
 const check = await wavly.checks.create(
-  { mandate: mandate.id, purchase: { item: "Saree", amount_paise: 249900, payee: "sarees@okhdfc" } },
+  { mandate: mandate.id, purchase: { item: "Desk chair", merchant: "Oak and Pine", currency: "USD", amount_paise: 18900 } },
   { idempotencyKey: "order-1042" },
 );
 
 if (check.decision === "proceed") {
   // pay, then
-  await wavly.checks.reportOutcome(check.id, { status: "paid", payment_reference: "4416 2209" });
+  await wavly.checks.reportOutcome(check.id, { status: "paid", payment_reference: "order-1042" });
 } else if (check.decision === "ask") {
   // your backend sends the user the link (check.approval.url with a full-access key, or the approval.requested
   // webhook when the agent uses a restricted key), then wait for the webhook or:
   const answered = await wavly.checks.waitForApproval(check.id);
 } // on "stop", do not pay
 ```
+
+Amounts are in the currency's smallest unit: `amount_paise` is cents for USD and EUR, and paise for INR. Always send `currency`; without it, amounts are in rupees. For UPI, leave `currency` out and name the seller's UPI address: `payees: ["shop@okhdfc"]` in the rules and `payee` in the purchase. TheWavly supports INR, USD, EUR, GBP, AUD, CAD, SGD and AED, and never converts.
+
+For a cart, send every line in `items`, in place of `item`. One line the user did not approve stops the whole cart.
 
 POST requests carry an Idempotency-Key, generated unless you pass one. Automatic retries of a single request reuse that key. For supported idempotent operations, retry the original key and unchanged body; a timeout or 5xx can leave the outcome unknown. Reconcile an uncertain payment attempt with the payment provider before creating another charge. See [API errors](https://thewavly.com/docs/api#errors).
 
@@ -69,7 +73,7 @@ When a check answers proceed, it carries `payment_token`: single use, for at mos
 ```js
 // At the payment provider
 const status = await Wavly.inspectPaymentToken(token);           // { status: "valid", max_amount_paise, payee, expires_at }
-const paid = await Wavly.redeemPaymentToken(token, { amount_paise: 249900, payee: "sarees@okhdfc", payment_reference: "UPI RRN" });
+const paid = await Wavly.redeemPaymentToken(token, { amount_paise: 18900, currency: "USD", payment_reference: "order-1042" });
 ```
 
 Redeeming twice with the same reference returns the same result. TheWavly refuses another reference, a higher amount, another payee, or an expired or replaced token. The charged amount counts against the user's budget.
@@ -78,8 +82,8 @@ Redeeming twice with the same reference returns the same result. TheWavly refuse
 
 ```js
 // A customer complains: open a dispute on the check. TheWavly suggests a finding from the records.
-const d = await wavly.disputes.create({ check: check.id, reason: "limit_breached", description: "Charged more than I allowed", charged_amount_paise: 260000 });
-await wavly.disputes.addEvidence(d.id, { party: "merchant", kind: "quote", text: "Quote showed ₹2,600 all-in" });
+const d = await wavly.disputes.create({ check: check.id, reason: "limit_breached", description: "Charged more than I allowed", charged_amount_paise: 21000 });
+await wavly.disputes.addEvidence(d.id, { party: "merchant", kind: "quote", text: "Quote showed $210 all-in" });
 // An admin or owner signs in to the dispute desk to record the finding and any remedy.
 // A different signed-in reviewer decides an appeal. Read their signed finding through the SDK.
 const reviewed = await wavly.disputes.retrieve(d.id);
@@ -111,12 +115,12 @@ A store that takes TheWavly publishes `/.well-known/wavly-merchant.json`. Before
 // Once: register the agent's public key. Keep the private key with the agent.
 await wavly.agents.addKey("shopbot-v2", { jwk: publicJwk });
 // Each check: the agent signs the exact purchase it is about to pay for
-const purchase = { item: "Saree", amount_paise: 249900, payee: "sarees@okhdfc" };
+const purchase = { item: "Desk chair", merchant: "Oak and Pine", currency: "USD", amount_paise: 18900 };
 const agent_signature = await Wavly.signCheck({ privateKey: privateJwk, mandate: mandate.id, purchase });
 const check = await wavly.checks.create({ mandate: mandate.id, purchase, agent_signature });  // check.agent_verification.status === "verified"
 
 // From your payment provider's webhook: tie each real debit to the check that allowed it
-const p = await wavly.payments.record({ payment_reference: "UPI RRN", amount_paise: 249900, payee: "sarees@okhdfc", source: "razorpay" });
+const p = await wavly.payments.record({ payment_reference: "order-1042", amount_paise: 18900, currency: "USD", source: "stripe" });
 // p.status: "matched", "over_amount", or "unchecked" when money moved without a check
 ```
 

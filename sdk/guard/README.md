@@ -39,6 +39,15 @@ The JavaScript SDK reuses the same idempotency key for automatic retries of a si
 
 **Map every field that matters** in the MCP `purchase` mapping or return it from the callback. Include the item and amount, plus `item_id`, `quantity`, `merchant`, `payee`, `deliver_to`, `reference` and individual `terms` such as `refundable` where relevant. The Guard can only compare the values you supply.
 
+**For a cart,** map its lines in place of `item`, `item_id` and `quantity`. Every line is checked, and a line the Guard cannot read stops the call:
+
+```json
+"purchase": {
+  "items": { "from": "cart.lines", "item": "title", "item_id": "sku", "quantity": "qty" },
+  "amount_paise": "cart.total"
+}
+```
+
 The final read narrows the window for changes, but the cart can still change before checkout completes. The merchant must verify the approved details as part of the same atomic operation that places the order or charges the customer.
 
 ## Install

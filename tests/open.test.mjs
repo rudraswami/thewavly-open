@@ -141,7 +141,7 @@ test("the MCP server checks tool arguments against the schema and says what to f
   ], 8);
   const text = id => replies.find(r => r.id === id).result;
   for (const id of [1, 2, 3, 4, 5, 6, 7]) assert.equal(text(id).isError, true, "call " + id);
-  assert.match(text(1).content[0].text, /Unknown argument amout\. This tool takes mandate_id, item, amount/);
+  assert.match(text(1).content[0].text, /Unknown argument amout\. This tool takes mandate_id, item, items, amount/);
   assert.match(text(2).content[0].text, /check_id is required/);
   assert.match(text(3).content[0].text, /items must be a list/);
   assert.match(text(4).content[0].text, /max_amount is too far from a whole minor-unit amount\. Use an amount such as 12\.50 in the currency's main unit\./);

@@ -34,7 +34,7 @@ Tools:
 
 | Tool | What the agent does with it |
 | --- | --- |
-| `wavly_create_mandate` | Records what the user approved: items, most per purchase, an optional budget, and anything else they asked for: stores, UPI payees, quantity, number of purchases and terms such as a refundable room |
+| `wavly_create_mandate` | Records what the user approved: items, most per purchase, an optional budget (in total, or for each day, week or month), and anything else they asked for: stores, UPI payees, quantity, number of purchases and terms such as a refundable room |
 | `wavly_check_purchase` | Called right before paying. Returns PROCEED, ASK FIRST (with a link for the user) or STOP, in words the agent follows |
 | `wavly_get_check` | Looks up a check, for example to see whether the user approved |
 | `wavly_report_payment` | Records paid, failed or cancelled, so the budget stays correct |

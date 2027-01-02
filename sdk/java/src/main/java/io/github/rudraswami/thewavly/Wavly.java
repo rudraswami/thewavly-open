@@ -192,6 +192,8 @@ public final class Wavly {
     /** The signed evidence pack for a check. */
     /** The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as evidence. A mismatch releases the hold. Offline, use {@link Wavly#compareUpiRequest}. */
     public Map<String, Object> comparePaymentRequest(String id, String request) { return request("POST", "/v1/checks/" + enc(id) + "/payment_request", obj("request", request), null); }
+    /** The same for a card or any other payment: amount_paise, currency and the merchant or payee, as its payment page shows. */
+    public Map<String, Object> comparePaymentRequest(String id, Map<String, Object> request) { return request("POST", "/v1/checks/" + enc(id) + "/payment_request", obj("request", request), null); }
 
     public Map<String, Object> evidence(String id) { return request("GET", "/v1/checks/" + enc(id) + "/evidence", null, null); }
     /** Records what happened to the order: delivered, partially_delivered, not_delivered, returned, refunded or cancelled. */
@@ -306,7 +308,26 @@ public final class Wavly {
     return publicPost(baseUrl, "/v1/registry/verify", obj("agent", agent, "payment_token", paymentToken));
   }
 
-  /** Uses a payment token once, just before charging. Needs no key. payee may be null. */
+  /**
+   * Uses a payment token once, just before charging, in any currency TheWavly supports. Needs no key. details holds
+   * amount_paise (the currency's smallest unit: cents for USD), currency (INR when left out) and payment_reference, and may
+   * hold payee, merchant and order. order is the final order: item and quantity, or items for a cart, and, when they were
+   * checked, item_id, terms and deliver_to. Keep the release_key in the answer: releasePaymentToken needs it.
+   */
+  public static Map<String, Object> redeemPaymentToken(String baseUrl, String token, Map<String, Object> details) {
+    Map<String, Object> body = obj("currency", "INR");
+    body.putAll(details); body.put("token", token);
+    return publicPost(baseUrl, "/v1/payment_tokens/redeem", body);
+  }
+
+  /** Gives the user's approval back when the charge failed after redeeming. Safe to repeat. reason may be null. */
+  public static Map<String, Object> releasePaymentToken(String baseUrl, String token, String releaseKey, String reason) {
+    Map<String, Object> body = obj("token", token, "release_key", releaseKey);
+    if (reason != null) body.put("reason", reason);
+    return publicPost(baseUrl, "/v1/payment_tokens/release", body);
+  }
+
+  /** Uses a payment token for rupees once, just before charging. Needs no key. payee may be null. */
   public static Map<String, Object> redeemPaymentToken(String baseUrl, String token, long amountPaise, String payee, String paymentReference) {
     Map<String, Object> body = obj("token", token, "amount_paise", amountPaise, "payment_reference", paymentReference, "currency", "INR");
     if (payee != null) body.put("payee", payee);

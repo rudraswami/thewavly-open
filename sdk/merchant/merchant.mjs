@@ -8,11 +8,11 @@
 // payee is refused, so the same approval can never pay twice. You need no TheWavly account: the token is the permission.
 //
 //   import { wavlyMerchant } from "@thewavly/merchant";
-//   const wavly = wavlyMerchant({ payees: ["shop@okhdfc", "myshop.in"], mode: "require" });
+//   const wavly = wavlyMerchant({ currency: "USD", payees: ["myshop.com"], mode: "require" });
 //   const order = wavly.read(request.headers);                        // { agent, payment_token } or null
-//   const answer = await wavly.check(order, { amount_paise: 54900 });  // { accept, reasons, agent, payment }
+//   const answer = await wavly.check(order, { amount_paise: 18900 });  // { accept, reasons, agent, payment }
 //   if (!answer.accept) return refuse(answer.reasons);
-//   const paid = await wavly.redeem(order, { amount_paise: 54900, payment_reference: orderId });   // just before charging
+//   const paid = await wavly.redeem(order, { amount_paise: 18900, payment_reference: orderId });   // just before charging
 //
 // Modes: "require" refuses an order that declares an agent but is not accepted. "label" never refuses: it records the
 // answer so you can see which agent orders TheWavly would have stopped. Orders that declare no agent are not touched in
@@ -108,7 +108,7 @@ export function wavlyMerchant({ baseUrl = DEFAULT_BASE_URL, payees = [], merchan
   // receipt and verify_url: keep them with the order as proof that the user approved it, for example against a dispute.
   // The store's own key, for a token in the same mode only: a live key never goes with a test token, or the other way
   const keyFor = token => { if (!apiKey) return null; try { const live = !!JSON.parse(Buffer.from(String(token).split(".")[1], "base64url")).livemode; return live === apiKey.startsWith("sk_live_") ? apiKey : null; } catch { return null; } };
-  // final_order is what you are about to place, read from your own cart: { item, item_id, quantity, terms, deliver_to }. If
+  // final_order is what you are about to place, read from your own cart: { item, item_id, quantity, terms, deliver_to }, or items in place of the first three. If
   // anything in it changed after the user approved, TheWavly refuses with order_changed and the token stays unused.
   async function redeem(order, { amount_paise, currency = storeCurrency, payment_reference, payee, releaseKey, final_order }) {
     if (!order?.payment_token) throw new TypeError("The order carries no payment token.");

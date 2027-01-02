@@ -45,7 +45,7 @@ import logging
 
 __all__ = ["Wavly", "WavlyError", "DEFAULT_BASE_URL", "canonical", "sign_check", "key_proof", "key_id", "__version__"]
 _log = logging.getLogger("thewavly")
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 DEFAULT_BASE_URL = "https://thewavly.com"
 JSON = Dict[str, Any]
 
@@ -175,9 +175,10 @@ class _Checks(_Resource):
             self._c._watch_error(e)
             return None
 
-    def compare_payment_request(self, check_id: str, request: str) -> JSON:
-        """The UPI request the shop produced (a upi://pay link or QR text), compared with the check and recorded as
-        evidence. A mismatch releases the check's hold. Offline, use Wavly.compare_upi_request(check, request)."""
+    def compare_payment_request(self, check_id: str, request: "str | JSON") -> JSON:
+        """What the shop asks to be paid, compared with the check and recorded as evidence: a upi://pay link or QR text,
+        or for a card or any other payment {"amount_paise": ..., "currency": ..., "merchant": ...} as its payment page
+        shows. A mismatch releases the check's hold. Offline, use Wavly.compare_upi_request(check, request)."""
         return self._c.request("POST", "/v1/checks/" + _id(check_id) + "/payment_request", {"request": request})
 
     def evidence(self, check_id: str) -> JSON:

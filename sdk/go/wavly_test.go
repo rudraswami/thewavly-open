@@ -195,3 +195,37 @@ func TestLiveRegisteredAgent(t *testing.T) {
 		t.Fatal("a check without a token has no headers")
 	}
 }
+
+// A card payment in dollars, for a whole cart: redeemed in its own currency, and given back when the charge fails.
+func TestLiveDollarCart(t *testing.T) {
+	base, key := os.Getenv("WAVLY_TEST_BASE_URL"), os.Getenv("WAVLY_TEST_KEY")
+	if base == "" || key == "" {
+		t.Skip("set WAVLY_TEST_BASE_URL and WAVLY_TEST_KEY to run against a live TheWavly instance")
+	}
+	ctx := context.Background()
+	c, _ := New(key, WithBaseURL(base))
+	m, err := c.Mandates.Create(ctx, Object{"instruction": "Milk and bread, up to $10", "approved_by": "go_usd", "rules": Object{"items": []string{"Milk", "Bread"}, "currency": "USD", "max_amount_paise": 1000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cart := []Object{{"item": "Milk", "quantity": 2}, {"item": "Bread", "quantity": 1}}
+	chk, err := c.Checks.Create(ctx, Object{"mandate": m["id"], "purchase": Object{"items": cart, "amount_paise": 900, "currency": "USD"}})
+	if err != nil || chk["decision"] != "proceed" {
+		t.Fatalf("check: %v %v", chk["decision"], err)
+	}
+	token := chk["payment_token"].(map[string]any)["token"].(string)
+	if _, err := RedeemPaymentToken(ctx, base, token, 900, "", "GO-USD-1"); err == nil || !strings.Contains(err.Error(), "USD") {
+		t.Fatalf("a dollar approval is not redeemed in rupees: %v", err)
+	}
+	if _, err := Redeem(ctx, base, token, Redemption{AmountPaise: 900, Currency: "USD", PaymentReference: "GO-USD-1", Order: Object{"items": cart[:1]}}); err == nil {
+		t.Fatal("a cart that lost a line after the check is refused")
+	}
+	r, err := Redeem(ctx, base, token, Redemption{AmountPaise: 900, Currency: "USD", PaymentReference: "GO-USD-1", Order: Object{"items": cart}})
+	if err != nil || r["status"] != "paid" {
+		t.Fatalf("redeem: %v %v", r, err)
+	}
+	back, err := ReleasePaymentToken(ctx, base, token, r["release_key"].(string), "card declined")
+	if err != nil || back["status"] != "released" {
+		t.Fatalf("release: %v %v", back, err)
+	}
+}

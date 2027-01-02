@@ -34,7 +34,7 @@ mcp_client = MCPClient(
     lambda: stdio_client(
         StdioServerParameters(
             command="npx",
-            args=["-y", "@thewavly/mcp@0.4.3"],
+            args=["-y", "@thewavly/mcp@0.6.0"],
             env={"WAVLY_API_KEY": "", "WAVLY_MODE": "enforce"},
         )
     ),

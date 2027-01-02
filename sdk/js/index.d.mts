@@ -19,8 +19,18 @@ export declare class WavlyError extends Error {
   requestId?: string;
 }
 
-export interface Purchase {
+/** One line of a cart. */
+export interface CartLine {
   item: string;
+  item_id?: string;
+  quantity?: number;
+}
+
+export interface Purchase {
+  /** What is being bought. Send this for one item, or items for a cart, not both. */
+  item?: string;
+  /** Every line of a cart. amount_paise is then the total for the whole cart. */
+  items?: CartLine[];
   /** The amount in the currency's smallest unit: paise for INR, cents for USD and EUR. */
   amount_paise: number;
   currency?: string;
@@ -37,6 +47,7 @@ export interface Purchase {
 /** The order as it was checked: the same fields, without the amount, currency, shop and payee, which are passed beside it. */
 export interface FinalOrder {
   item?: string;
+  items?: CartLine[];
   item_id?: string;
   quantity?: number;
   terms?: Record<string, JSONValue>;
@@ -106,7 +117,8 @@ export declare class Wavly {
     retrieve(id: Id): Res<Check>;
     list(params?: Params): Res;
     reportOutcome(id: Id | null, body: JSONObject, options?: RequestOptions): Res<JSONObject | null>;
-    comparePaymentRequest(id: Id, request: string): Res;
+    /** request: a upi://pay link or its QR text, or for a card or any other payment, what its payment page shows */
+    comparePaymentRequest(id: Id, request: string | { amount_paise: number; currency: string; payee?: string; merchant?: string; reference?: string }): Res;
     evidence(id: Id): Res;
     paymentToken(id: Id): Res;
     reportFulfilment(id: Id, body: JSONObject, options?: RequestOptions): Res;

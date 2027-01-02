@@ -25,10 +25,10 @@ import io.github.rudraswami.thewavly.Wavly;
 
 Wavly wavly = new Wavly(System.getenv("WAVLY_API_KEY"));
 Map<String, Object> m = wavly.mandates().create(Wavly.obj(
-    "instruction", "Buy Amma a saree for up to ₹2,500", "approved_by", "user_7f3",
-    "rules", Wavly.obj("items", List.of("Saree"), "max_amount_paise", 250000, "payees", List.of("sarees@okhdfc"))));
+    "instruction", "Buy a desk chair from Oak and Pine for up to $200", "approved_by", "user_7f3",
+    "rules", Wavly.obj("items", List.of("Desk chair"), "merchants", List.of("Oak and Pine"), "currency", "USD", "max_amount_paise", 20000)));
 Map<String, Object> c = wavly.checks().create(Wavly.obj("mandate", m.get("id"),
-    "purchase", Wavly.obj("item", "Saree", "amount_paise", 249900, "payee", "sarees@okhdfc")));
+    "purchase", Wavly.obj("item", "Desk chair", "merchant", "Oak and Pine", "currency", "USD", "amount_paise", 18900)));
 switch ((String) c.get("decision")) {
   case "proceed": /* pay, then */ wavly.checks().reportOutcome((String) c.get("id"), Wavly.obj("status", "paid", "payment_reference", ref)); break;
   case "ask": /* send the user ((Map) c.get("approval")).get("url") */ break;
@@ -36,6 +36,8 @@ switch ((String) c.get("decision")) {
 }
 ```
 
+- **Amounts:** in the currency's smallest unit: `amount_paise` is cents for USD and EUR, and paise for INR. Always send `currency`; without it, amounts are in rupees. For UPI, name the seller's UPI address in `payees` and `payee`.
+- **Carts:** send every line in `items`, in place of `item`. One line the user did not approve stops the whole cart.
 - **Retries:** writes carry an `Idempotency-Key`. Network errors, 429, 5xx and "busy" answers are retried, honouring `Retry-After`.
 - **Errors:** failures throw `Wavly.WavlyException`, with `status`, `code`, `field` and `requestId`.
 - **Webhooks:** `Wavly.verifyWebhook(rawBody, signatureHeader, secret, 300)` checks the signature and the time window, then returns the event.
@@ -52,7 +54,12 @@ Map<String, String> headers = Wavly.checkoutHeaders(c, "acme-travelbot");   // W
 
 `registry()` registers the agent, proves its website and adds its keys.
 
-For merchants, no key needed: call `Wavly.verifyOrder(null, agent, token)` before charging, then `Wavly.redeemPaymentToken(...)` once.
+For merchants, no key needed: call `Wavly.verifyOrder(null, agent, token)` before charging, then redeem the token once. Give the approval back if the charge then fails:
+
+```java
+Map<String, Object> paid = Wavly.redeemPaymentToken(null, token, Wavly.obj("amount_paise", 18900, "currency", "USD", "payment_reference", orderId));   // just before charging
+Wavly.releasePaymentToken(null, token, (String) paid.get("release_key"), "card declined");   // only if the charge failed for good
+```
 
 ## Check a UPI payment request before anyone pays it
 

@@ -131,6 +131,9 @@ async function checkPaymentRequest(wavly, check, request) {
   const local = compareUpiRequest(check, request);
   let recorded = null;
   if (typeof request === "string" && wavly?.checks?.comparePaymentRequest) { try { recorded = await wavly.checks.comparePaymentRequest(check.id, request); } catch {} }
+  // A UPI request is in rupees, so it never pays for a purchase checked in another currency, whatever the number on it
+  const ours = check?.purchase?.currency || "INR";
+  if (ours !== "INR") { local.ok = false; if (local.decision === "match") local.decision = "mismatch"; local.reasons = [...local.reasons, "It is a UPI request, which is paid in rupees. This purchase was checked in " + ours + "."]; }
   const reasons = [...new Set([...local.reasons, ...(recorded && !recorded.ok ? recorded.reasons || [] : [])])];
   return { ok: local.ok && (!recorded || recorded.ok), reasons, recorded: !!recorded, released: !!recorded?.released, local };
 }
@@ -145,13 +148,21 @@ const refuse = (text, wavly) => ({ content: [{ type: "text", text }], isError: t
 
 export function buildPurchase(spec, src) {
   const p = {}, s = spec || {};
-  p.item = value(s.item, src);
+  // A cart: { "items": { "from": "cart.lines", "item": "title", "item_id": "sku", "quantity": "qty" } }. Every line goes to
+  // the check; one that cannot be read means the order cannot be read, never a shorter cart.
+  const lines = s.items ? at(src, s.items.from) : undefined;
+  if (s.items) {
+    if (!Array.isArray(lines) || !lines.length) return null;
+    p.items = lines.map(l => { const id = value(s.items.item_id, l), n = value(s.items.quantity, l);
+      return { item: value(s.items.item, l), ...(id !== undefined && id !== null ? { item_id: String(id) } : {}), ...(s.items.quantity !== undefined ? { quantity: Number(n) } : {}) }; });
+    if (p.items.some(l => typeof l.item !== "string" || !l.item || ("quantity" in l && (!Number.isInteger(l.quantity) || l.quantity < 1)))) return null;
+  } else p.item = value(s.item, src);
   const paise = s.amount_paise !== undefined ? Number(value(s.amount_paise, src)) : s.amount_rupees !== undefined ? Math.round(Number(value(s.amount_rupees, src)) * 100) : NaN;
   p.amount_paise = paise;
   for (const f of ["merchant", "payee", "deliver_to", "item_id", "reference"]) { const v = value(s[f], src); if (v !== undefined && v !== null) p[f] = String(v); }
-  const q = value(s.quantity, src); if (q !== undefined && q !== null) p.quantity = Number(q);
+  const q = s.items ? undefined : value(s.quantity, src); if (q !== undefined && q !== null) p.quantity = Number(q);
   if (s.terms) { const t = {}; for (const [k, path] of Object.entries(s.terms)) { const v = value(path, src); if (v !== undefined) t[k] = v; } if (Object.keys(t).length) p.terms = t; }
-  if (typeof p.item !== "string" || !p.item || !Number.isInteger(p.amount_paise) || p.amount_paise <= 0) return null;
+  if ((!p.items && (typeof p.item !== "string" || !p.item)) || !Number.isInteger(p.amount_paise) || p.amount_paise <= 0) return null;
   return p;
 }
 

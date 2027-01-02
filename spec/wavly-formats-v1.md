@@ -60,19 +60,23 @@ The rules are:
 | `items` | list of names, `"*"` for any | stop |
 | `max_amount_paise` | integer | ask |
 | `min_amount_paise` | integer | stop |
-| `max_quantity` | integer | stop |
-| `budget_paise` | integer, across all purchases | ask |
+| `max_quantity` | integer, units in one purchase | stop |
+| `budget_paise` | integer, across all purchases, or those of one `budget_period` | ask |
+| `budget_period` | `day`, `week` (from Monday) or `month`. Absent: `budget_paise` is one total | — |
+| `time_zone` | IANA time zone name, present exactly when `budget_period` is: a period starts at its midnight | — |
 | `max_purchases` | integer | ask |
 | `merchants` | list | stop |
-| `payees` | list of UPI addresses | stop |
+| `payees` | list of UPI addresses, bank accounts or a payment provider's seller ids | stop |
 | `deliver_to` | text | stop |
-| `currency` | `INR` | stop |
+| `currency` | ISO 4217 code: `INR`, `USD`, `EUR`, `GBP`, `AUD`, `CAD`, `SGD` or `AED` | stop |
 | `require_agent_signature` | `true` | stop, if the check is unsigned |
 | `require_final_order` | `true` | not checked here: redeeming the payment token is refused unless the store sends the final order and it matches |
 | `conditions` | list of `{term, equals \| at_least \| at_most \| one_of}` | stop if `purchase.terms[term]` fails; ask if the agent did not send it |
 | `approval_ttl_seconds` | integer | — |
 
 Names (items, merchants, delivery text and string conditions) are compared after Unicode NFKC normalisation, trimming, collapsing spaces and lower-casing. An item, merchant or delivery text that then differs only in its accents (combining marks U+0300 to U+036F after NFD), such as `Zapateria Munoz` for `Zapatería Muñoz`, answers ask instead of stop; string conditions do not. UPI payees are compared as the payment network reads them: ASCII only, ignoring case and surrounding spaces, with no Unicode folding, so a look-alike such as `ｓｈａｒｍａ@okhdfc` never matches `sharma@okhdfc`. A payee that is an IBAN with valid check digits is compared without its spaces and ignoring case. Payee ids from imported AP2 or Verifiable Intent mandates, which need not be UPI addresses, are compared as names. A purchase may carry `terms`: the terms the agent was shown, such as `{"refundable": true, "free_cancellation_hours": 48}`. They are part of the purchase the receipt hashes.
+
+A purchase of a cart carries `items`, a list of 1 to 50 lines of `{item, item_id, quantity}`. Each line is compared with the `items` rule on its own, and the cart takes the strictest answer: one line that answers stop stops the cart. `quantity` is then the units of all lines together, `amount_paise` the total of the whole cart, and `item` a short summary for display that is never compared. A purchase without `items` is one item. In a version 2 receipt the list is one field of the purchase, named `items`.
 
 ### 2.2 Receipt (`typ: "receipt"`)
 

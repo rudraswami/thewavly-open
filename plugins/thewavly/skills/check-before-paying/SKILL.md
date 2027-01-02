@@ -13,7 +13,7 @@ Do this before you shop, with `wavly_create_mandate`.
 
 - Use only limits the user gave. Put their words, unchanged, in `instruction`.
 - `items` and `max_amount` are required. If the user has not said what to buy or the most they will pay, ask them. Do not choose a limit for them.
-- Add stores, payees, quantity, a total budget or terms (such as a refundable room) only if they asked for them.
+- Add stores, payees, quantity, a budget (in total, or for each day, week or month) or terms (such as a refundable room) only if they asked for them.
 - Set `currency` to the currency of their limit. The default is INR.
 - `approved_by` is a reference such as `user-1`. Never put a name, email address or phone number there.
 - Say back to the user, in one line, what you recorded.

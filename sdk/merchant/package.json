@@ -1,15 +1,31 @@
 {
   "name": "@thewavly/merchant",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Accept an AI agent's order only when TheWavly says the user approved it: verify the agent and redeem its payment token once.",
   "type": "module",
   "main": "merchant.mjs",
+  "types": "./merchant.d.mts",
   "exports": {
-    ".": "./merchant.mjs",
-    "./gateways": "./gateways.mjs",
-    "./checkout-store": "./checkout-store.mjs",
-    "./p3p": "./p3p.mjs",
-    "./provider-kit": "./provider-kit.mjs"
+    ".": {
+      "types": "./merchant.d.mts",
+      "default": "./merchant.mjs"
+    },
+    "./gateways": {
+      "types": "./gateways.d.mts",
+      "default": "./gateways.mjs"
+    },
+    "./checkout-store": {
+      "types": "./checkout-store.d.mts",
+      "default": "./checkout-store.mjs"
+    },
+    "./p3p": {
+      "types": "./p3p.d.mts",
+      "default": "./p3p.mjs"
+    },
+    "./provider-kit": {
+      "types": "./provider-kit.d.mts",
+      "default": "./provider-kit.mjs"
+    }
   },
   "engines": {
     "node": ">=20"
@@ -18,12 +34,15 @@
   "keywords": [
     "merchant",
     "checkout",
+    "stripe",
     "razorpay",
     "cashfree",
     "ai-agents",
     "agentic-payments",
     "agent-payments",
+    "agentic-commerce",
     "payments",
+    "card-payments",
     "upi",
     "mandate",
     "ap2",
@@ -51,10 +70,15 @@
   },
   "files": [
     "merchant.mjs",
+    "merchant.d.mts",
     "gateways.mjs",
+    "gateways.d.mts",
     "checkout-store.mjs",
+    "checkout-store.d.mts",
     "p3p.mjs",
+    "p3p.d.mts",
     "provider-kit.mjs",
+    "provider-kit.d.mts",
     "README.md",
     "LICENSE"
   ]

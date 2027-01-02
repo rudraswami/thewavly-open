@@ -1,7 +1,7 @@
 {
   "name": "thewavly",
   "displayName": "TheWavly",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Before Claude buys something for you, check it against what you approved: the item, the price, the shop and the terms. The answer is proceed, ask first or stop. TheWavly never moves money.",
   "author": {
     "name": "TheWavly",

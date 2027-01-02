@@ -1,6 +1,6 @@
 {
   "name": "@thewavly/mcp",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "TheWavly as a Model Context Protocol server: agents check purchases before paying.",
   "type": "module",
   "bin": {
@@ -17,7 +17,9 @@
     "ai-agents",
     "agentic-payments",
     "agent-payments",
+    "agentic-commerce",
     "payments",
+    "card-payments",
     "upi",
     "mandate",
     "ap2",

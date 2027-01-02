@@ -20,7 +20,7 @@ The MCP server runs with `npx`. You need Node 20 or newer.
 claude mcp add --transport stdio wavly -- npx -y @thewavly/mcp
 ```
 
-Then ask Claude: *"I approve a refundable hotel in Goa under ₹6,000 a night. Check a ₹5,400 non-refundable room, then a ₹6,500 refundable one."* The sandbox returns `stop` for the first and `ask` for the second. The sandbox `ask` has no approval link.
+Then ask Claude: *"I approve a refundable hotel in Lisbon for up to $150 a night. Check a $120 non-refundable room, then a $165 refundable one."* The sandbox returns `stop` for the first and `ask` for the second. The sandbox `ask` has no approval link.
 
 **To try the hosted API,** add a free test key from [thewavly.com/app](https://thewavly.com/app?signup). Successful test checks return signed receipts and appear in the dashboard. An `ask` in enforce mode can trigger an approval link. Use a mock payment flow or your payment provider's sandbox to test charges.
 
@@ -112,11 +112,11 @@ import { Wavly } from "@thewavly/sdk";
 const wavly = new Wavly(process.env.WAVLY_API_KEY);
 
 const mandate = await wavly.mandates.create({
-  instruction: "Book a refundable hotel in Goa under ₹6,000 a night",
+  instruction: "Book a refundable hotel in Lisbon for up to $150 a night",
   approved_by: "user_7f3",
-  rules: { items: ["Hotel"], max_amount_paise: 600000, conditions: [{ term: "refundable", equals: true, label: "a refundable room" }] },
+  rules: { items: ["Hotel"], currency: "USD", max_amount_paise: 15000, conditions: [{ term: "refundable", equals: true, label: "a refundable room" }] },
 });
-const check = await wavly.checks.create({ mandate: mandate.id, purchase: { item: "Hotel", amount_paise: 540000, terms: { refundable: false } } });
+const check = await wavly.checks.create({ mandate: mandate.id, purchase: { item: "Hotel", currency: "USD", amount_paise: 12000, terms: { refundable: false } } });
 check.decision; // "stop": the user asked for refundable
 ```
 
@@ -124,8 +124,10 @@ check.decision; // "stop": the user asked for refundable
 import os
 from thewavly import Wavly
 wavly = Wavly(os.environ["WAVLY_API_KEY"])
-check = wavly.checks.create({"mandate": mandate_id, "purchase": {"item": "Hotel", "amount_paise": 540000}})
+check = wavly.checks.create({"mandate": mandate_id, "purchase": {"item": "Hotel", "currency": "USD", "amount_paise": 12000}})
 ```
+
+`amount_paise` is in the currency's smallest unit, so 12000 is $120. Without `currency`, amounts are in rupees. Cards, UPI and bank payments all work, in INR, USD, EUR, GBP, AUD, CAD, SGD and AED.
 
 Go and Java build instructions are in their SDK READMEs. The full API is in the [docs](https://thewavly.com/docs).
 

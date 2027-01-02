@@ -18,25 +18,29 @@ wavly = Wavly(os.environ["WAVLY_API_KEY"])
 
 # When the user approves
 mandate = wavly.mandates.create({
-    "instruction": "Buy Amma a saree for up to ₹2,500, at most ₹10,000 this month",
+    "instruction": "Buy a desk chair from Oak and Pine for up to $200",
     "approved_by": "user_7f3",
     "agent": "shopbot-v2",
-    "rules": {"items": ["Saree"], "max_amount_paise": 250000, "budget_paise": 1000000, "payees": ["sarees@okhdfc"]},
+    "rules": {"items": ["Desk chair"], "merchants": ["Oak and Pine"], "currency": "USD", "max_amount_paise": 20000},
 })
 
 # Just before paying
 check = wavly.checks.create(
-    {"mandate": mandate["id"], "purchase": {"item": "Saree", "amount_paise": 249900, "payee": "sarees@okhdfc"}},
+    {"mandate": mandate["id"], "purchase": {"item": "Desk chair", "merchant": "Oak and Pine", "currency": "USD", "amount_paise": 18900}},
     idempotency_key="order-1042",
 )
 if check["decision"] == "proceed":
     # pay, or hand check["payment_token"]["token"] to the payment provider, then
-    wavly.checks.report_outcome(check["id"], {"status": "paid", "payment_reference": "4416 2209"})
+    wavly.checks.report_outcome(check["id"], {"status": "paid", "payment_reference": "order-1042"})
 elif check["decision"] == "ask":
     # Send the approval URL to the user if supplied, then wait for the webhook or poll.
     answered = wavly.checks.wait_for_approval(check["id"])
 # on "stop", do not pay
 ```
+
+Amounts are in the currency's smallest unit: `amount_paise` is cents for USD and EUR, and paise for INR. Always send `currency`; without it, amounts are in rupees. For UPI, leave `currency` out and name the seller's UPI address: `"payees": ["shop@okhdfc"]` in the rules and `"payee"` in the purchase. TheWavly supports INR, USD, EUR, GBP, AUD, CAD, SGD and AED, and never converts.
+
+For a cart, send every line in `items`, in place of `item`. One line the user did not approve stops the whole cart.
 
 POST requests carry an Idempotency-Key, generated unless you pass one. Automatic retries of a single request reuse that key. For supported idempotent operations, retry the original key and unchanged body; a timeout or 5xx can leave the outcome unknown. Reconcile an uncertain payment attempt with the payment provider before creating another charge. See [API errors](https://thewavly.com/docs/api#errors). Errors raise `WavlyError` with `status`, `code` and `field`.
 
@@ -75,7 +79,7 @@ After **proceed** or an approved retry, Guard prepares any checkout headers and 
 
 **Make the purchase callback read-only and safe to repeat.** Read the current cart from your own system each time. Keep cart mutations, reservations, orders and charges out of this callback. Use a synchronous reader for a synchronous tool. An async tool can use either a synchronous or an awaitable reader. Watch mode reads once and skips the final comparison.
 
-Return a JSON-compatible dictionary with `item` and `amount_paise` (or `amount_rupees`, converted to paise). Include every relevant field, such as `currency`, `item_id`, `quantity`, `merchant`, `payee`, `deliver_to`, the order `reference` and individual `terms` such as `{"refundable": true}`. Guard compares all returned fields after normalization, ignoring dictionary key order. Omitted details and tool arguments outside that purchase are invisible to the comparison. The decorator's `reference` callback supplies the payment reference after success.
+Return a JSON-compatible dictionary with `amount_paise` and `item`, or `items` for a cart: a list of `{"item", "item_id", "quantity"}`. If any line cannot be read, the order is not placed. Include every relevant field, such as `currency`, `item_id`, `quantity`, `merchant`, `payee`, `deliver_to`, the order `reference` and individual `terms` such as `{"refundable": true}`. Guard compares all returned fields after normalization, ignoring dictionary key order. Omitted details and tool arguments outside that purchase are invisible to the comparison. The decorator's `reference` callback supplies the payment reference after success.
 
 **Checkout still needs a merchant-side check.** The two reads cannot detect a change that is reversed between them or prevent a change after the final read. Have the merchant verify the approved details or enforce a matching cart version in the same atomic operation that places the order or charges the customer.
 
@@ -128,11 +132,11 @@ A store that takes TheWavly publishes `/.well-known/wavly-merchant.json`. Before
 
 ```python
 wavly.agents.add_key("shopbot-v2", {"jwk": public_jwk})          # once; the private key stays with the agent
-purchase = {"item": "Saree", "amount_paise": 249900, "payee": "sarees@okhdfc"}
+purchase = {"item": "Desk chair", "merchant": "Oak and Pine", "currency": "USD", "amount_paise": 18900}
 check = wavly.checks.create({"mandate": mandate["id"], "purchase": purchase,
                              "agent_signature": Wavly.sign_check(private_jwk, mandate["id"], purchase)})
 
-wavly.payments.record({"payment_reference": "UPI RRN", "amount_paise": 249900, "payee": "sarees@okhdfc", "source": "razorpay"})
+wavly.payments.record({"payment_reference": "order-1042", "amount_paise": 18900, "currency": "USD", "source": "stripe"})
 ```
 
 ## Verifying and payment providers
@@ -143,7 +147,7 @@ payload = Wavly.verify_token(check["receipt"], jwks)   # jwks from /v1/orgs/<org
 
 # At the payment provider, with no API key: the token is the permission
 Wavly.inspect_payment_token(token)
-Wavly.redeem_payment_token(token, 249900, payee="sarees@okhdfc", payment_reference="UPI RRN")
+Wavly.redeem_payment_token(token, 18900, currency="USD", payment_reference="order-1042")
 ```
 
 Tests: `python -m unittest discover -s tests`. Set `WAVLY_TEST_BASE_URL` and `WAVLY_TEST_KEY` to run the end-to-end test against a live TheWavly deployment.

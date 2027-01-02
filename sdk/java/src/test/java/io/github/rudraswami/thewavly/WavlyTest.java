@@ -127,6 +127,19 @@ public final class WavlyTest {
       check("paid".equals(Wavly.redeemPaymentToken(base, h.get("Wavly-Payment-Token"), 56100, null, "JAVA-ORDER-1", Wavly.obj("item", "Masala dosa kit", "quantity", 1, "terms", terms)).get("status")), "live: redeem once");
       check(throwsAny(() -> Wavly.redeemPaymentToken(base, h.get("Wavly-Payment-Token"), 56100, null, "JAVA-ORDER-2")), "live: a token pays once");
       check(throwsAny(() -> Wavly.checkoutHeaders(Wavly.obj(), handle)), "a check without a token has no headers");
+      // A card payment in dollars, for a whole cart: redeemed in its own currency, and given back when the charge fails
+      Wavly usd = new Wavly(key, base, 2, java.time.Duration.ofSeconds(15));
+      Map<String, Object> um = usd.mandates().create(Wavly.obj("instruction", "Milk and bread, up to $10", "approved_by", "java_usd",
+          "rules", Wavly.obj("items", List.of("Milk", "Bread"), "currency", "USD", "max_amount_paise", 1000)));
+      List<Object> cart = List.of(Wavly.obj("item", "Milk", "quantity", 2), Wavly.obj("item", "Bread", "quantity", 1));
+      Map<String, Object> uc = usd.checks().create(Wavly.obj("mandate", um.get("id"), "purchase", Wavly.obj("items", cart, "amount_paise", 900, "currency", "USD")));
+      check("proceed".equals(uc.get("decision")), "live: a dollar cart proceeds");
+      String ut = (String) ((Map<?, ?>) uc.get("payment_token")).get("token");
+      check(throwsAny(() -> Wavly.redeemPaymentToken(base, ut, 900, null, "JAVA-USD-1")), "live: a dollar approval is not redeemed in rupees");
+      check(throwsAny(() -> Wavly.redeemPaymentToken(base, ut, Wavly.obj("amount_paise", 900, "currency", "USD", "payment_reference", "JAVA-USD-1", "order", Wavly.obj("items", cart.subList(0, 1))))), "live: a cart that lost a line is refused");
+      Map<String, Object> ur = Wavly.redeemPaymentToken(base, ut, Wavly.obj("amount_paise", 900, "currency", "USD", "payment_reference", "JAVA-USD-1", "order", Wavly.obj("items", cart)));
+      check("paid".equals(ur.get("status")), "live: redeem a dollar cart");
+      check("released".equals(Wavly.releasePaymentToken(base, ut, (String) ur.get("release_key"), "card declined").get("status")), "live: give the approval back");
       System.out.println("live checks ran");
     }
     System.out.println("ok " + passed + " checks");

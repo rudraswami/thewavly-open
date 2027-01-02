@@ -32,7 +32,9 @@ export interface WavlyLike {
 
 /** The purchase TheWavly checks. Give the amount as amount_paise or amount_rupees. */
 export interface GuardPurchase {
-  item: string;
+  /** One item, or items for a cart, not both. */
+  item?: string;
+  items?: { item: string; item_id?: string; quantity?: number }[];
   amount_paise?: number;
   amount_rupees?: number;
   item_id?: string;

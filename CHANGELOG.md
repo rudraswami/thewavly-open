@@ -2,6 +2,29 @@
 
 Changes to the open packages: `@thewavly/sdk`, `@thewavly/mcp`, `@thewavly/verify`, `@thewavly/guard` and `@thewavly/merchant` on npm, `thewavly` on PyPI, and `io.github.rudraswami/wavly` on the MCP Registry.
 
+## 0.6.0
+
+For purchases paid by card or bank as well as UPI, and for whole carts.
+
+**Fixed**
+
+- Python Guard (`thewavly.guard`) takes a cart: `items`, a list of `{"item", "item_id", "quantity"}`. It used to block every cart as unreadable. One unreadable line still blocks the whole order.
+- Go and Java can redeem a payment token in any supported currency. Their functions always sent INR, so an approval in dollars or euros could not be redeemed. Use `Redeem` in Go and the new `redeemPaymentToken(baseUrl, token, details)` in Java. The older functions are unchanged and are for rupees.
+- MCP server: when the user's words give an amount in another currency and the agent leaves `currency` out, `wavly_create_mandate` asks for it. It used to record "$200" as ₹200.
+- MCP server: when the user's words give an amount for each day, week or month and the agent leaves `budget_period` out, `wavly_create_mandate` asks which was meant. It used to record "$300 a week" as one total.
+- Guard: a UPI request no longer matches a purchase checked in another currency, offline as well as on the server.
+- MCP server: the watch report shows each currency's total on its own. It used to show dollars with a rupee sign.
+
+**Added**
+
+- MCP server and its sandbox: `budget_period` (`day`, `week` or `month`) and `time_zone` on `wavly_create_mandate`, for a budget that starts again. Without them a budget is one total, as before.
+- `@thewavly/merchant`: TypeScript types for every entry point, and `stripeGateway` with `paymentFromStripe`. The Stripe connection is tested against a stand-in for Stripe's API, not a live account.
+- Carts: `items` in the MCP server's `wavly_check_purchase`, in Guard's purchase mapping and in the types. A mandate can list 50 items instead of 20. In the TypeScript types, `purchase.item` is now optional, because a cart sends `items` instead.
+- `comparePaymentRequest` in the types and `compare_payment_request` in Python also take what a card or other payment page shows: amount, currency and seller.
+- The local sandbox accepts card and bank payees for purchases in rupees. An entry with an `@` must still be a UPI address.
+- Go and Java: `ReleasePaymentToken` / `releasePaymentToken` gives the user's approval back when a charge fails. Go also has `CompareCheckout`, and Java's `comparePaymentRequest` takes card details.
+- Python: the package is marked as typed (`py.typed`), so mypy and editors read its types.
+
 ## 0.5.0
 
 **Fixed**

@@ -303,6 +303,12 @@ func (s *ChecksService) ComparePaymentRequest(ctx context.Context, id string, re
 	return s.c.Do(ctx, http.MethodPost, "/v1/checks/"+url.PathEscape(id)+"/payment_request", Object{"request": request}, "")
 }
 
+// CompareCheckout is ComparePaymentRequest for a card or any other payment: request holds what the payment page shows,
+// amount_paise, currency and the merchant or payee, and reference for the order number.
+func (s *ChecksService) CompareCheckout(ctx context.Context, id string, request Object) (Object, error) {
+	return s.c.Do(ctx, http.MethodPost, "/v1/checks/"+url.PathEscape(id)+"/payment_request", Object{"request": request}, "")
+}
+
 // Evidence returns the signed evidence pack for a check.
 func (s *ChecksService) Evidence(ctx context.Context, id string) (Object, error) {
 	return s.c.Do(ctx, http.MethodGet, "/v1/checks/"+url.PathEscape(id)+"/evidence", nil, "")
@@ -428,24 +434,54 @@ func VerifyOrder(ctx context.Context, baseURL, agent, paymentToken string) (Obje
 	return public(ctx, baseURL, "/v1/registry/verify", Object{"agent": agent, "payment_token": paymentToken})
 }
 
-// RedeemPaymentToken uses a payment token once, just before charging. Needs no key.
-func RedeemPaymentToken(ctx context.Context, baseURL, token string, amountPaise int64, payee, paymentReference string) (Object, error) {
-	body := Object{"token": token, "amount_paise": amountPaise, "payment_reference": paymentReference, "currency": "INR"}
-	if payee != "" {
-		body["payee"] = payee
+// Redemption is the charge a store or payment provider is about to make.
+type Redemption struct {
+	// AmountPaise is in the currency's smallest unit: cents for USD and EUR, paise for INR.
+	AmountPaise int64
+	// Currency must be the one the user approved, such as "USD". Empty means "INR".
+	Currency         string
+	PaymentReference string
+	Payee, Merchant  string
+	// Order is the final order you are about to place: item, quantity (or items, for a cart) and, when they were checked,
+	// item_id, terms and deliver_to. If anything in it changed after the check, TheWavly refuses with order_changed.
+	Order Object
+}
+
+// Redeem uses a payment token once, just before charging, in any currency TheWavly supports. Needs no key. Keep the
+// release_key it returns: ReleasePaymentToken and ReportFulfilment need it.
+func Redeem(ctx context.Context, baseURL, token string, r Redemption) (Object, error) {
+	body := Object{"token": token, "amount_paise": r.AmountPaise, "payment_reference": r.PaymentReference, "currency": "INR"}
+	for k, v := range map[string]string{"currency": r.Currency, "payee": r.Payee, "merchant": r.Merchant} {
+		if v != "" {
+			body[k] = v
+		}
+	}
+	if r.Order != nil {
+		body["order"] = r.Order
 	}
 	return public(ctx, baseURL, "/v1/payment_tokens/redeem", body)
+}
+
+// ReleasePaymentToken gives the user's approval back when the charge failed after Redeem. Safe to repeat.
+func ReleasePaymentToken(ctx context.Context, baseURL, token, releaseKey, reason string) (Object, error) {
+	body := Object{"token": token, "release_key": releaseKey}
+	if reason != "" {
+		body["reason"] = reason
+	}
+	return public(ctx, baseURL, "/v1/payment_tokens/release", body)
+}
+
+// RedeemPaymentToken uses a payment token for rupees once, just before charging. Needs no key. Use Redeem for any other
+// currency.
+func RedeemPaymentToken(ctx context.Context, baseURL, token string, amountPaise int64, payee, paymentReference string) (Object, error) {
+	return Redeem(ctx, baseURL, token, Redemption{AmountPaise: amountPaise, Payee: payee, PaymentReference: paymentReference})
 }
 
 // RedeemPaymentTokenForOrder is RedeemPaymentToken with the final order you are about to place: item, quantity and, when
 // they were checked, item_id, terms and deliver_to. If anything in it changed after the check, TheWavly refuses with
 // order_changed and the token stays unused.
 func RedeemPaymentTokenForOrder(ctx context.Context, baseURL, token string, amountPaise int64, payee, paymentReference string, order Object) (Object, error) {
-	body := Object{"token": token, "amount_paise": amountPaise, "payment_reference": paymentReference, "currency": "INR", "order": order}
-	if payee != "" {
-		body["payee"] = payee
-	}
-	return public(ctx, baseURL, "/v1/payment_tokens/redeem", body)
+	return Redeem(ctx, baseURL, token, Redemption{AmountPaise: amountPaise, Payee: payee, PaymentReference: paymentReference, Order: order})
 }
 
 // ReportFulfilment, for the store or provider that redeemed the token, reports what happened to the order, proven with

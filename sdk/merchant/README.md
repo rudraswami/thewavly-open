@@ -12,13 +12,15 @@ An agent that checks out at your store sends two headers:
 ```js
 import { wavlyMerchant } from "@thewavly/merchant";
 
-const wavly = wavlyMerchant({ payees: ["shop@okhdfc", "myshop.in"], merchant: "My Shop", mode: "require" });
+const wavly = wavlyMerchant({ currency: "USD", payees: ["myshop.com"], merchant: "My Shop", mode: "require" });
 
 const order = wavly.read(request.headers);                          // null for orders from people
-const answer = await wavly.check(order, { amount_paise: 54900 });   // { accept, reasons, agent, payment }
+const answer = await wavly.check(order, { amount_paise: 18900 });   // { accept, reasons, agent, payment }
 if (wavly.refuse(answer)) return refuse(answer.reasons);
-if (order && answer.accept) await wavly.redeem(order, { amount_paise: 54900, payment_reference: orderId }); // just before charging
+if (order && answer.accept) await wavly.redeem(order, { amount_paise: 18900, payment_reference: orderId }); // just before charging
 ```
+
+TypeScript types are included.
 
 Set `payees` to the identifiers your store is paid at (UPI addresses, a bank account, or the payee ids your provider uses). A token that names a payee is accepted only when that payee is one of yours; with no `payees` set, such tokens are refused.
 
@@ -36,11 +38,11 @@ Orders are in rupees unless you say otherwise: `wavlyMerchant({ currency: "EUR" 
 Pass `final_order` to `redeem`, read from your own cart, and TheWavly also refuses an order that changed after the user approved it, even at the same price:
 
 ```js
-await wavly.redeem(order, { amount_paise: 54900, payment_reference: orderId,
+await wavly.redeem(order, { amount_paise: 1800, payment_reference: orderId,
   final_order: { item: "Cotton shirt", quantity: 1, terms: { size: "M", returnable: true } } });
 ```
 
-Send every detail that was checked: `order_fields` from inspecting the token names them. A change throws `order_changed` and leaves the token unused. `agentCheckout` takes the same `final_order`.
+Send every detail that was checked: `order_fields` from inspecting the token names them. For a cart, send `items: [{ item, item_id, quantity }]` in place of `item`, `item_id` and `quantity`. A change throws `order_changed` and leaves the token unused. `agentCheckout` takes the same `final_order`.
 
 `redeem` uses the token once, for the amount you are about to charge. Repeating it with the same `payment_reference` is safe. Using the token again for another order, for a higher amount or for another payee is refused. A redeemed order counts toward the agent's public track record.
 
@@ -101,6 +103,18 @@ For a Razorpay `payment.failed` or Cashfree `PAYMENT_FAILED_WEBHOOK` event, veri
 An explicit authentication refusal before creation releases the approval. A timeout, duplicate response, server error or malformed success leaves it held. An expired Cashfree order can still receive a late success. The SDK fetches its payment attempts. A pending attempt, missing evidence or a conflicting payment retains the hold. If all visible attempts have completed as failed, the SDK requests a final closure reference from the merchant’s provider reconciliation. An open or attempted Razorpay order remains held. If creation cannot be found, suspend further submission and obtain definitive provider confirmation that it was never accepted or can no longer be paid. The merchant back office can then call `confirmUnpaidCheckout({ ...options, order_id, evidence_reference })` with the provider's closure reference. A live payable or paid gateway result prevents this action. Keep this operation under an authorised merchant role. An earlier attempt failure or a single empty lookup is insufficient.
 
 Older integrations without a journal still receive `CheckoutPendingError` for an uncertain outcome. Their server can persist its private `error.recovery` record and pass that to `recoverCheckout` or replay `agentCheckout` with it. A journal is needed to survive a process loss before the response. Orders from people go directly to the gateway.
+
+## Stripe
+
+`stripeGateway({ secretKey, webhookSecret, currencies: ["USD"] })` goes where `razorpayGateway` does, with the same journal and recovery. It creates a PaymentIntent for the exact amount, tagged with the check. Pass `customer: { shared_payment_token: "spt_…" }` when the agent brings a Stripe shared payment token, and it is charged at once; shared payment tokens are a Stripe preview. Without one, the buyer pays the PaymentIntent on your page.
+
+```js
+if (!gateway.verifyWebhook(rawBody, req.headers["stripe-signature"])) return res.status(400).end();
+const payment = paymentFromStripe(JSON.parse(rawBody));       // null unless a payment succeeded
+if (payment) await wavlyApi.payments.record(payment);         // POST /v1/payments, with your own TheWavly key
+```
+
+To close an unpaid order, call `gateway.cancelOrder(reference)`, then `recoverCheckout`. The adapter passes this library's provider tests against a stand-in for Stripe's API. Make a test payment with your own account before you go live.
 
 ## Any other payment provider
 
