@@ -1,0 +1,11 @@
+{
+  "name": "mastra-purchase-guard",
+  "version": "1.0.0",
+  "description": "A Mastra checkout workflow demo with independent purchase policy checks and a simulated customer approval.",
+  "private": true,
+  "type": "module",
+  "engines":{"node":">=22"},
+  "scripts":{"dev":"mastra dev","build":"mastra build","start":"mastra start","demo":"tsx src/demo.ts","test":"tsx --test src/checkout.test.ts","typecheck":"tsc --noEmit"},
+  "dependencies":{"@mastra/core":"latest","@thewavly/guard":"0.4.3","@thewavly/sdk":"0.4.3","zod":"^4.6.7"},
+  "devDependencies":{"mastra":"latest","tsx":"latest","typescript":"latest","@types/node":"^22"}
+}
